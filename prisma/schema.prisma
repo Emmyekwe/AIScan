@@ -1,0 +1,175 @@
+// Canonical schema (PostgreSQL). `npm run db:sqlite` derives an SQLite copy
+// from this file, so keep it portable: no native enums, no @db.* attributes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Target {
+  id            String   @id @default(cuid())
+  /// url | code | manifest
+  kind          String
+  /// Display label. URLs are stored with secrets in the query string redacted.
+  label         String
+  host          String?
+  /// SHA-256 of submitted code/config. Raw content is never persisted.
+  contentHash   String?
+  contentBytes  Int?
+  createdAt     DateTime @default(now())
+  scans         Scan[]
+
+  @@index([host])
+}
+
+model User {
+  id            String              @id @default(cuid())
+  /// Lower-cased and trimmed before storage.
+  email         String              @unique
+  /// scrypt$N$r$p$salt$hash (see src/lib/auth/password.ts). Never the password itself.
+  passwordHash  String
+  /// user | admin
+  role          String              @default("user")
+  /// Set when an admin suspends the account: sign-in is refused and sessions are revoked.
+  disabledAt    DateTime?
+  lastSignInAt  DateTime?
+  createdAt     DateTime            @default(now())
+  sessions      Session[]
+  scans         Scan[]
+  verifications VerificationToken[]
+  auditEvents   AuditLog[]
+
+  @@index([createdAt])
+}
+
+/// Append-only record of admin actions. The actor's email is copied so the
+/// entry still reads correctly after that account is deleted.
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorId     String?
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorEmail  String
+  /// e.g. user.role, user.suspend, user.delete, scan.delete
+  action      String
+  /// user | scan
+  targetType  String
+  targetId    String?
+  /// Human-readable target (email or scan label) at the time of the action.
+  targetLabel String?
+  detail      String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  /// SHA-256 of the cookie token. The raw token exists only in the user's browser.
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Ownership proof is per user: one user verifying a host must not unlock
+/// active checks on it for anyone else.
+model VerificationToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  host       String
+  token      String
+  /// dns | meta | header
+  method     String?
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([userId, host])
+}
+
+model Scan {
+  id             String                @id @default(cuid())
+  /// Owner. Only this user can see the scan. Null only for scans made before accounts existed (visible to no one).
+  userId         String?
+  user           User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetId       String
+  target         Target                @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  profile        String
+  /// passive | active
+  mode           String
+  /// queued | running | completed | failed
+  status         String
+  riskScore      Int?
+  riskGrade      String?
+  /// Deterministic summary produced by the engine.
+  summary        String?
+  /// Optional LLM threat summary (JSON string, validated before write).
+  aiSummary      String?
+  /// Collector notes: what was fetched, truncated, skipped (JSON).
+  stats          Json?
+  error          String?
+  requesterHash  String
+  durationMs     Int?
+  createdAt      DateTime              @default(now())
+  completedAt    DateTime?
+  findings       Finding[]
+  checklist      RemediationChecklist?
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+model Finding {
+  id               String   @id @default(cuid())
+  scanId           String
+  scan             Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  ruleId           String
+  owaspCode        String
+  title            String
+  /// critical | high | medium | low | info
+  severity         String
+  /// high | medium | low
+  confidence       String
+  /// Redacted before write.
+  evidence         String
+  affectedLocation String
+  businessImpact   String
+  /// string[]
+  stepByStepFix    Json
+  patch            String
+  patchLanguage    String
+  /// string[]
+  references       Json
+  createdAt        DateTime @default(now())
+
+  @@index([scanId])
+}
+
+model RemediationChecklist {
+  id        String          @id @default(cuid())
+  scanId    String          @unique
+  scan      Scan            @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  createdAt DateTime        @default(now())
+  items     ChecklistItem[]
+}
+
+model ChecklistItem {
+  id          String               @id @default(cuid())
+  checklistId String
+  checklist   RemediationChecklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  ruleId      String
+  title       String
+  /// P0 | P1 | P2 | P3
+  priority    String
+  count       Int
+  done        Boolean              @default(false)
+  position    Int
+}

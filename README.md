@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ScanAI
 
-## Getting Started
+ScanAI checks websites, AI endpoints, code snippets and MCP/OpenAPI manifests for AI security risks, mapped to the OWASP Top 10 for LLM Applications. Each finding includes evidence (redacted), business impact, step-by-step fixes and a copyable patch.
 
-First, run the development server:
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the design.
+
+## Quick start
+
+Requires Node ≥ 20.11 and Docker (for Postgres).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env               # then set VERIFY_TOKEN_SECRET and IP_HASH_SALT
+npm run db:up                      # Postgres 16 on 127.0.0.1:5433
+npm run db:migrate                 # apply migrations
+npm run dev                        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Scanning needs an account: open the app, choose **Try a scan**, and create one with an email and password. Each user sees only their own scans. Anyone signed in can change their password under **Account**.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Admin
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Create the first admin from the command line:
 
-## Learn More
+```bash
+npm run admin:create -- admin@example.com        # prints a generated password once
+ADMIN_PASSWORD='…' npm run admin:create -- you@example.com   # or choose it; also promotes an existing account
+```
 
-To learn more about Next.js, take a look at the following resources:
+Admins get an **Admin** link in the header, which leads to:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Overview:** account and scan totals, failed scans, findings by severity, the most frequent findings, and recent activity.
+- **Users:** search and filter; open an account to make or remove an admin, suspend or reactivate it, sign it out everywhere, set a new password, or delete it with its scans. Admins can also create accounts here.
+- **Scans:** every user's scans, filterable by owner, type and status, with a read-only results view and delete.
+- **Audit log:** every admin action, with who did it and when.
+- **Settings:** the running configuration (moved here from `/settings`).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Admins cannot change their own role, suspend or delete themselves, so at least one admin always remains. To load demo scans into your account, sign up first, then run `SEED_USER_EMAIL=you@example.com npm run db:seed`.
 
-## Deploy on Vercel
+**No Docker?** Run `npm run db:sqlite`, then set `DATABASE_URL="file:./dev.db"` in `.env`. Run `npm run db:generate` to switch back to Postgres.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**Optional AI threat summaries.** Set `LLM_PROVIDER=anthropic`, then authenticate with `ant auth login` (or set `ANTHROPIC_API_KEY`). Findings never depend on the model.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `npm run verify` | lint, typecheck, unit tests and production build |
+| `npm test` | Vitest unit tests |
+| `npm run build && npm run test:e2e` | Playwright smoke tests against `next start` (first time: `npx playwright install chromium`) |
+| `npm run db:migrate:dev` | create a migration after editing `prisma/schema.prisma` |
+
+## Scanning responsibly
+
+- **Passive mode** only GETs public resources: the page, its same-site scripts, and well-known AI documents.
+- **Active mode** sends a small, benign probe set to the AI endpoints it discovers. It requires two things:
+  1. proof that you control the host (a DNS TXT record, a meta tag or a response header)
+  2. explicit consent
+- Only scan systems you are authorised to test.
