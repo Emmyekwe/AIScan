@@ -4,7 +4,8 @@ import { connection } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { ScanInput, ScanResult } from "@/lib/scanner/engine";
-import type { Confidence, Finding, OwaspCode, Severity } from "@/lib/scanner/types";
+import { moduleForRuleId } from "@/lib/scanner/finding";
+import { SCANNER_MODULES, type Confidence, type Finding, type OwaspCode, type ScannerModule, type Severity } from "@/lib/scanner/types";
 import { redactDeep, redactText, redactUrl } from "@/lib/security/redact";
 import { ThreatSummarySchema, type ThreatSummary } from "@/lib/llm/provider";
 
@@ -169,7 +170,9 @@ function toScanView(s: ScanDetailRow): ScanView {
       .map((f) => ({
         id: f.id,
         ruleId: f.ruleId,
+        module: (SCANNER_MODULES as string[]).includes(f.module) ? (f.module as ScannerModule) : moduleForRuleId(f.ruleId),
         owaspCode: f.owaspCode as OwaspCode,
+        cwe: f.cwe,
         title: f.title,
         severity: f.severity as Severity,
         confidence: f.confidence as Confidence,
@@ -216,7 +219,9 @@ export async function completeScan(id: string, result: ScanResult, durationMs: n
       data: result.findings.map((f) => ({
         scanId: id,
         ruleId: f.ruleId,
+        module: f.module,
         owaspCode: f.owaspCode,
+        cwe: f.cwe,
         title: f.title,
         severity: f.severity,
         confidence: f.confidence,

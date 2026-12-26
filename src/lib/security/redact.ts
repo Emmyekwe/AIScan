@@ -23,6 +23,15 @@ function mask(secret: string, kind: string): string {
   return `${secret.slice(0, keep)}…[REDACTED:${kind}]`;
 }
 
+/**
+ * Mask a value already known to be secret. Use this, not redactText, for a
+ * bare secret: redactText only recognises generic credentials together with
+ * their `key = "…"` context, so a bare value would pass through unchanged.
+ */
+export function maskSecret(secret: string, kind = "secret"): string {
+  return mask(secret, kind);
+}
+
 /** Replace every detected secret in free text. Idempotent. */
 export function redactText(text: string): string {
   if (!text) return text;

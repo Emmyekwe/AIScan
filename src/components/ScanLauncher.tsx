@@ -8,9 +8,9 @@ type Tab = "url" | "code" | "manifest";
 const MAX_BYTES = 256 * 1024;
 
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
-  { id: "url", label: "Website / endpoint", hint: "Headers, client bundles, exposed keys, AI surface" },
+  { id: "url", label: "Website / endpoint", hint: "Headers, TLS, exposed routes and keys, AI surface" },
   { id: "code", label: "Code snippet", hint: "Prompt injection, output handling, agency, secrets" },
-  { id: "manifest", label: "Config / manifest", hint: "MCP configs, tool lists, OpenAPI specs" },
+  { id: "manifest", label: "Config / manifest", hint: "Dockerfile, compose, Kubernetes, nginx, Apache, .env, OpenAPI, MCP" },
 ];
 
 const PROFILES = [
@@ -25,6 +25,7 @@ export function ScanLauncher() {
   const [url, setUrl] = useState("");
   const [mode, setMode] = useState<"passive" | "active">("passive");
   const [consent, setConsent] = useState(false);
+  const [protectedPaths, setProtectedPaths] = useState("");
   const [profile, setProfile] = useState("standard");
   const [content, setContent] = useState<Record<"code" | "manifest", string>>({ code: "", manifest: "" });
   const [filename, setFilename] = useState<Record<"code" | "manifest", string>>({ code: "", manifest: "" });
@@ -41,6 +42,8 @@ export function ScanLauncher() {
     size: useId(),
     examples: useId(),
     consentHint: useId(),
+    paths: useId(),
+    pathsHint: useId(),
     file: useId(),
     filename: useId(),
     err: useId(),
@@ -86,9 +89,14 @@ export function ScanLauncher() {
   }
 
   // Samples are only needed after a click, so keep them out of the initial client bundle.
-  async function loadSample(kind: "ts" | "py" | "mcp" | "openapi") {
-    const { SAMPLE_CODE_PY, SAMPLE_CODE_TS, SAMPLE_MCP, SAMPLE_OPENAPI } = await import("@/lib/samples");
-    if (kind === "ts") {
+  async function loadSample(kind: "ts" | "py" | "mcp" | "openapi" | "docker" | "k8s" | "nginx") {
+    const { SAMPLE_CODE_PY, SAMPLE_CODE_TS, SAMPLE_MCP, SAMPLE_OPENAPI, SAMPLE_DOCKERFILE, SAMPLE_K8S, SAMPLE_NGINX } = await import("@/lib/samples");
+    const configs = { docker: [SAMPLE_DOCKERFILE, "Dockerfile"], k8s: [SAMPLE_K8S, "deployment.yaml"], nginx: [SAMPLE_NGINX, "nginx.conf"] } as const;
+    if (kind === "docker" || kind === "k8s" || kind === "nginx") {
+      const [text, name] = configs[kind];
+      setContent((c) => ({ ...c, manifest: text }));
+      setFilename((f) => ({ ...f, manifest: name }));
+    } else if (kind === "ts") {
       setContent((c) => ({ ...c, code: SAMPLE_CODE_TS }));
       setFilename((f) => ({ ...f, code: "app/api/chat/route.ts" }));
     } else if (kind === "py") {
@@ -109,7 +117,14 @@ export function ScanLauncher() {
     setError(null);
     const body =
       tab === "url"
-        ? { kind: "url", url, mode, consent, profile }
+        ? {
+            kind: "url",
+            url,
+            mode,
+            consent,
+            profile,
+            ...(mode === "active" ? { protectedPaths: protectedPaths.split(/\r?\n/).map((p) => p.trim()).filter(Boolean) } : {}),
+          }
         : { kind: tab, content: content[tab], filename: filename[tab] || undefined, profile };
     if (tab !== "url" && bytes > MAX_BYTES) {
       setError(`Content is ${(bytes / 1024).toFixed(0)} KB; the limit is ${MAX_BYTES / 1024} KB.`);
@@ -194,8 +209,8 @@ export function ScanLauncher() {
               <div className="grid gap-2 sm:grid-cols-2">
                 {(
                   [
-                    { id: "passive", title: "Passive", body: "GET the page, its same-site scripts and well-known AI documents. No requests to AI endpoints." },
-                    { id: "active", title: "Active (verified owners)", body: "Adds a CORS preflight, a malformed request, one canary prompt and a short burst to discovered AI endpoints." },
+                    { id: "passive", title: "Passive", body: "GETs the page, its same-site scripts, well-known AI documents and common exposed paths (/metrics, /swagger, /.env…). No requests to AI endpoints." },
+                    { id: "active", title: "Active (verified owners)", body: "Adds malformed, empty and invalid-token requests, one canary prompt and a burst of at most 10 requests to discovered AI endpoints, plus no-credential checks on paths you list." },
                   ] as const
                 ).map((m) => (
                   <label key={m.id} className={`flex cursor-pointer gap-3 border p-3 ${mode === m.id ? "border-ink bg-panel" : "border-rule bg-paper hover:border-rule-strong"}`}>
@@ -212,6 +227,23 @@ export function ScanLauncher() {
             {mode === "active" && (
               <div className="space-y-4 border-l-2 border-ink pl-4">
                 <VerifyPanel host={host} url={url} />
+                <div>
+                  <label htmlFor={ids.paths} className="label mb-1.5 block">
+                    Protected paths <span className="normal-case tracking-normal">(optional, one per line, up to 5)</span>
+                  </label>
+                  <textarea
+                    id={ids.paths}
+                    className="textarea h-20 resize-y font-mono text-sm"
+                    placeholder={"/api/admin/users\n/api/conversations"}
+                    value={protectedPaths}
+                    onChange={(e) => setProtectedPaths(e.target.value)}
+                    spellCheck={false}
+                    aria-describedby={ids.pathsHint}
+                  />
+                  <p id={ids.pathsHint} className="mt-1.5 text-xs text-muted">
+                    Each path gets one GET with no credentials and one with an invalid token; both should be refused with 401 or 403. Never paste real tokens: none are needed.
+                  </p>
+                </div>
                 <label className="flex items-start gap-2.5 text-sm">
                   <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-ink" />
                   <span>I own this system or have written authorisation to test it, and I accept that active checks send real requests to its AI endpoints.</span>
@@ -243,6 +275,15 @@ export function ScanLauncher() {
                     <button type="button" className="btn-ghost h-7 border-rule px-2 text-xs" onClick={() => loadSample("openapi")}>
                       OpenAPI spec
                     </button>
+                    <button type="button" className="btn-ghost h-7 border-rule px-2 text-xs" onClick={() => loadSample("docker")}>
+                      Dockerfile
+                    </button>
+                    <button type="button" className="btn-ghost h-7 border-rule px-2 text-xs" onClick={() => loadSample("k8s")}>
+                      Kubernetes
+                    </button>
+                    <button type="button" className="btn-ghost h-7 border-rule px-2 text-xs" onClick={() => loadSample("nginx")}>
+                      nginx
+                    </button>
                   </>
                 )}
               </div>
@@ -250,7 +291,7 @@ export function ScanLauncher() {
             <div>
               <div className="mb-1.5 flex items-end justify-between">
                 <label htmlFor={ids.content} className="label">
-                  {tab === "code" ? "Source code" : "Config or manifest (JSON / YAML)"}
+                  {tab === "code" ? "Source code" : "Config file or manifest"}
                 </label>
                 <span id={ids.size} className={`font-mono text-[11px] ${bytes > MAX_BYTES ? "text-sev-critical" : "text-muted"}`}>
                   {(bytes / 1024).toFixed(1)} / {MAX_BYTES / 1024} KB
@@ -264,7 +305,7 @@ export function ScanLauncher() {
                 spellCheck={false}
                 value={content[tab]}
                 onChange={(e) => setContent((c) => ({ ...c, [tab]: e.target.value }))}
-                placeholder={tab === "code" ? "Paste a route handler, agent, prompt template…" : '{ "mcpServers": { … } }  or  openapi: 3.1.0 …'}
+                placeholder={tab === "code" ? "Paste a route handler, agent, prompt template…" : "Dockerfile, docker-compose.yml, Kubernetes YAML, nginx.conf, .env.example, OpenAPI or MCP JSON…"}
                 required
                 aria-invalid={bytes > MAX_BYTES || undefined}
                 aria-describedby={`${ids.size} ${ids.contentHint}`}
@@ -274,13 +315,13 @@ export function ScanLauncher() {
             <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
               <div>
                 <label htmlFor={ids.filename} className="label mb-1.5 block">
-                  File name <span className="normal-case tracking-normal">(optional, improves language detection)</span>
+                  File name <span className="normal-case tracking-normal">{tab === "code" ? "(optional, improves language detection)" : "(optional, helps detect the file type)"}</span>
                 </label>
-                <input id={ids.filename} className="field font-mono" value={filename[tab]} onChange={(e) => setFilename((f) => ({ ...f, [tab]: e.target.value }))} placeholder={tab === "code" ? "route.ts" : "mcp.json"} />
+                <input id={ids.filename} className="field font-mono" value={filename[tab]} onChange={(e) => setFilename((f) => ({ ...f, [tab]: e.target.value }))} placeholder={tab === "code" ? "route.ts" : "Dockerfile"} />
               </div>
               <div>
                 {/* Visually hidden and out of the tab order: the button below is the single control users reach. */}
-                <input ref={fileRef} id={ids.file} type="file" tabIndex={-1} className="sr-only" accept={tab === "code" ? ".ts,.tsx,.js,.jsx,.mjs,.py,.txt" : ".json,.yaml,.yml,.txt"} onChange={(e) => onFile(e.target.files?.[0])} />
+                <input ref={fileRef} id={ids.file} type="file" tabIndex={-1} className="sr-only" accept={tab === "code" ? ".ts,.tsx,.js,.jsx,.mjs,.py,.txt" : undefined} onChange={(e) => onFile(e.target.files?.[0])} />
                 <button type="button" className="btn-secondary w-full" onClick={() => fileRef.current?.click()}>
                   Upload file…
                 </button>

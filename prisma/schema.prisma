@@ -132,7 +132,11 @@ model Finding {
   scanId           String
   scan             Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
   ruleId           String
+  /// http-surface | static-config | ai-behavior | code
+  module           String   @default("code")
   owaspCode        String
+  /// e.g. CWE-798. Null when no single CWE applies.
+  cwe              String?
   title            String
   /// critical | high | medium | low | info
   severity         String

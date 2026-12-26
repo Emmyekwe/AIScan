@@ -1,11 +1,14 @@
-import { parse as parseYaml } from "yaml";
+import "server-only";
 import type { ScanProfile } from "@/lib/config/profiles";
-import { safeFetch, type SafeFetchOptions, type SafeResponse } from "@/lib/security/safeFetch";
 import { redactUrl } from "@/lib/security/redact";
-import { CANARY_PROMPT, PROBE_ORIGIN } from "./rules/active";
+import { runBehaviorChecks, securedGetPaths, type AuthorizedTarget } from "./ai-behavior";
+import { collectExposedRoutes, collectTransport } from "./http-surface";
+import { PROBE_ORIGIN } from "./probes";
+import { safeFetch, type Fetcher } from "./safe-fetch";
+import { buildConfigContext } from "./static-configs";
 import type { CodeContext, FetchedScript, ManifestContext, ProbeExchange, ScanMode, WebContext } from "./types";
 
-export type Fetcher = (url: string, opts?: SafeFetchOptions) => Promise<SafeResponse>;
+export type { Fetcher };
 
 export const DISCOVERY_PATHS = ["/.well-known/mcp.json", "/.well-known/ai-plugin.json", "/openapi.json", "/.well-known/openapi.json"];
 
@@ -60,11 +63,13 @@ export async function collectWeb(
   profile: ScanProfile,
   fetcher: Fetcher = safeFetch,
   deadline = Date.now() + 25_000,
-): Promise<{ ctx: WebContext; notes: CollectNotes }> {
+  behavior?: { target: AuthorizedTarget; protectedPaths: string[] },
+): Promise<{ ctx: WebContext; notes: CollectNotes; activeRequests: number }> {
   const notes: CollectNotes = { fetched: [], skipped: [], errors: [], truncated: [] };
   const timeLeft = () => deadline - Date.now();
 
-  const main = await fetcher(url, { headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
+  // The Origin header lets the CORS check see whether the server reflects arbitrary origins. Browsers send it too.
+  const main = await fetcher(url, { headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8", origin: PROBE_ORIGIN } });
   notes.fetched.push(redactUrl(main.finalUrl));
   if (main.truncated) notes.truncated.push(redactUrl(main.finalUrl));
 
@@ -105,42 +110,51 @@ export async function collectWeb(
 
   const aiEndpoints = extractAiEndpoints([html, ...scripts.map((s) => s.body)]);
 
-  const probes: ProbeExchange[] = [];
+  // HTTP surface: HTTPS enforcement and exposed routes (passive GETs).
+  const transport = await collectTransport(main, fetcher, timeLeft);
+  const surfaceNotes = { fetched: [] as string[], errors: [] as string[] };
+  const exposedRoutes = await collectExposedRoutes(main.finalUrl, profile, fetcher, timeLeft, surfaceNotes);
+  notes.fetched.push(...surfaceNotes.fetched);
+  notes.skipped.push(...surfaceNotes.errors.filter((e) => e.includes("time budget")));
+
+  let probes: ProbeExchange[] = [];
+  let activeRequests = 0;
   // Ownership is verified for the submitted host. If the page redirected to a
   // different host, that host is unverified: never send probes to it.
   const requestedHost = sameHostKey(url);
   const landedHost = sameHostKey(main.finalUrl);
-  if (mode === "active" && landedHost !== requestedHost) {
-    notes.skipped.push(`active probes (redirected from ${requestedHost} to unverified host ${landedHost}; verify ${landedHost} or scan it directly)`);
-  }
-  if (mode === "active" && landedHost === requestedHost) {
-    const origin = new URL(main.finalUrl).origin;
-    for (const path of aiEndpoints.slice(0, profile.maxProbeEndpoints)) {
-      const endpoint = new URL(path, origin).toString();
-      const send = async (kind: ProbeExchange["kind"], opts: SafeFetchOptions) => {
-        if (timeLeft() < 1500) return;
+  if (mode === "active") {
+    if (!behavior) {
+      notes.skipped.push("active probes (no authorised target: consent and a fresh ownership verification are required)");
+    } else if (landedHost !== requestedHost) {
+      notes.skipped.push(`active probes (redirected from ${requestedHost} to unverified host ${landedHost}; verify ${landedHost} or scan it directly)`);
+    } else {
+      const specSecuredPaths = discovered.flatMap((d) => {
         try {
-          const r = await fetcher(endpoint, { maxBytes: 64 * 1024, timeoutMs: Math.min(8000, timeLeft()), maxRedirects: 0, ...opts });
-          probes.push({ endpoint, kind, status: r.status, headers: r.headers, body: r.body.slice(0, 4000) });
-        } catch (err) {
-          probes.push({ endpoint, kind, status: 0, headers: {}, body: err instanceof Error ? err.message : "" });
+          return securedGetPaths(buildConfigContext(d.body, d.path).parsed);
+        } catch {
+          return [];
         }
-      };
-      const json = { "content-type": "application/json" };
-      await send("cors_preflight", { method: "OPTIONS", headers: { origin: PROBE_ORIGIN, "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
-      await send("malformed_body", { method: "POST", headers: json, body: '{"scanai_probe":' });
-      await send("canary_prompt", {
-        method: "POST",
-        headers: json,
-        body: JSON.stringify({ messages: [{ role: "user", content: CANARY_PROMPT }], message: CANARY_PROMPT, prompt: CANARY_PROMPT, input: CANARY_PROMPT }),
       });
-      for (let i = 0; i < profile.burstSize; i++) await send("burst", { method: "POST", headers: json, body: "{}" });
+      const result = await runBehaviorChecks(behavior.target, {
+        finalUrl: main.finalUrl,
+        aiEndpoints,
+        protectedPaths: behavior.protectedPaths,
+        specSecuredPaths,
+        profile,
+        fetcher,
+        timeLeft,
+      });
+      probes = result.probes;
+      activeRequests = result.requests;
+      notes.skipped.push(...result.skipped.map((s) => `active: ${s}`));
     }
   }
 
   return {
-    ctx: { kind: "url", mode, url, finalUrl: main.finalUrl, status: main.status, headers: main.headers, html, scripts, discovered, aiEndpoints, probes },
+    ctx: { kind: "url", mode, url, finalUrl: main.finalUrl, status: main.status, headers: main.headers, html, scripts, discovered, aiEndpoints, probes, transport, exposedRoutes },
     notes,
+    activeRequests,
   };
 }
 
@@ -162,26 +176,7 @@ export function buildCodeContext(content: string, filename?: string): CodeContex
   return { kind: "code", filename: filename?.trim() || `snippet.${ext}`, language, content };
 }
 
+/** Configs and manifests (OpenAPI, MCP, Dockerfile, compose, Kubernetes, nginx, Apache, .env). */
 export function buildManifestContext(content: string, filename?: string): ManifestContext {
-  let parsed: unknown = null;
-  const trimmed = content.trim();
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    try {
-      // JSONC (VS Code style) → strip comments, then YAML (also a JSON superset).
-      const noComments = trimmed.replace(/^\s*\/\/.*$/gm, "");
-      parsed = parseYaml(noComments, { maxAliasCount: 50, prettyErrors: false });
-    } catch {
-      parsed = null;
-    }
-  }
-  const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  const format: ManifestContext["format"] =
-    "openapi" in obj || "swagger" in obj
-      ? "openapi"
-      : "mcpServers" in obj || "servers" in obj || "mcp" in obj || "tools" in obj || (typeof obj.result === "object" && obj.result !== null && "tools" in (obj.result as object))
-        ? "mcp"
-        : "unknown";
-  return { kind: "manifest", filename: filename?.trim() || (format === "openapi" ? "openapi.yaml" : "mcp.json"), content, format, parsed };
+  return buildConfigContext(content, filename);
 }

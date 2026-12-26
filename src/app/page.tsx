@@ -59,7 +59,7 @@ const TARGETS: Array<{ kind: TargetKind; name: string; body: string; icon: React
   {
     kind: "url",
     name: "A website or AI endpoint",
-    body: "Reads the page, its scripts and any AI documents it publishes, the way a visitor's browser would.",
+    body: "Reads the page, its scripts, its security headers and TLS, and any AI documents or exposed routes it serves, the way a visitor's browser would.",
     icon: (
       <>
         <circle cx="12" cy="12" r="9" />
@@ -75,8 +75,8 @@ const TARGETS: Array<{ kind: TargetKind; name: string; body: string; icon: React
   },
   {
     kind: "manifest",
-    name: "An MCP config or OpenAPI spec",
-    body: "Reads the tools and APIs you hand to an agent, before the agent gets them.",
+    name: "A config file or manifest",
+    body: "Reads Dockerfiles, compose, Kubernetes, nginx, Apache and .env files, and the MCP or OpenAPI tools you hand an agent. Nothing is run.",
     icon: <path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0V8ZM12 18v3" />,
   },
 ];

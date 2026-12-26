@@ -5,7 +5,8 @@ import { ScanRequest } from "@/lib/scans/schemas";
 import { log } from "@/lib/security/logger";
 import { rateLimitConfig } from "@/lib/security/rateLimit";
 import { SsrfError, resolvePublicAddresses } from "@/lib/security/ssrf";
-import { isVerificationFresh, normalizeHost } from "@/lib/verification/ownership";
+import { BehaviorGateError, authorizeBehaviorTarget } from "@/lib/scanner/ai-behavior";
+import { normalizeHost } from "@/lib/verification/ownership";
 
 export async function GET(req: Request) {
   try {
@@ -34,15 +35,14 @@ export async function POST(req: Request) {
       const host = normalizeHost(new URL(body.url).hostname);
       // Resolve now so private/reserved targets are rejected before any record is written.
       await resolvePublicAddresses(host);
-      if (body.mode === "active") {
-        if (!body.consent) throw new HttpError(403, "consent_required", "Active checks require you to confirm you are authorised to test this target.");
-        // The verification must be this user's own.
-        const v = await getVerification(caller.user.id, host);
-        if (!isVerificationFresh(v?.verifiedAt)) {
-          throw new HttpError(403, "verification_required", `Verify ownership of ${host} before running active checks.`);
-        }
-      }
       input = { kind: "url", url: body.url, mode: body.mode, profile: body.profile };
+      if (body.mode === "active") {
+        // The ownership gate lives in the behaviour module; the verification must be this user's own.
+        const target = await authorizeBehaviorTarget({ userId: caller.user.id, host, consent: body.consent }, { getVerification }).catch((err) => {
+          throw err instanceof BehaviorGateError ? new HttpError(403, err.code, err.message) : err;
+        });
+        input.behavior = { target, protectedPaths: body.protectedPaths };
+      }
     } else {
       input = { kind: body.kind, content: body.content, filename: body.filename, profile: body.profile };
     }

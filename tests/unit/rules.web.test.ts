@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { getProfile } from "@/lib/config/profiles";
 import { collectWeb, extractAiEndpoints, extractScripts, type Fetcher } from "@/lib/scanner/collect";
 import { runRules, runScan } from "@/lib/scanner/engine";
+import { authorizeBehaviorTarget } from "@/lib/scanner/ai-behavior";
+import { INVALID_BEARER } from "@/lib/scanner/probes";
 import { CANARY_PROMPT, PROBE_ORIGIN } from "@/lib/scanner/rules/active";
 import type { WebContext } from "@/lib/scanner/types";
 
@@ -30,7 +32,17 @@ const HARDENED = {
   "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-abc'; frame-ancestors 'self'",
   "strict-transport-security": "max-age=31536000",
   "referrer-policy": "strict-origin-when-cross-origin",
+  "x-content-type-options": "nosniff",
 };
+
+/** A target issued by the real ownership gate (with a stubbed, fresh verification). */
+const authorize = async (host: string) => ({
+  target: await authorizeBehaviorTarget({ userId: "u1", host, consent: true }, { getVerification: async () => ({ verifiedAt: new Date() }) }),
+  protectedPaths: [],
+});
+
+/** Per AI endpoint: preflight, malformed, empty, wrong content type, canary, invalid token. */
+const PER_ENDPOINT = 6;
 
 describe("header rules", () => {
   it("flags missing CSP, HSTS, framing and referrer policy on a bare response", () => {
@@ -131,11 +143,20 @@ describe("collector", () => {
   it("active mode sends a bounded, benign probe set", async () => {
     calls.length = 0;
     const profile = getProfile("standard");
-    await collectWeb("https://app.example.com/", "active", profile, fetcher);
+    await collectWeb("https://app.example.com/", "active", profile, fetcher, undefined, await authorize("app.example.com"));
     const probes = calls.filter((c) => c.url.endsWith("/api/assistant"));
-    expect(probes.length).toBe(3 + profile.burstSize);
+    expect(probes.length).toBe(PER_ENDPOINT + profile.burstSize);
     expect(probes.some((c) => c.body?.includes(CANARY_PROMPT))).toBe(true);
-    expect(probes.every((c) => !c.headers?.cookie && !c.headers?.authorization)).toBe(true);
+    // No cookies ever, and the only Authorization header is the deliberately invalid probe token.
+    expect(probes.every((c) => !c.headers?.cookie && (!c.headers?.authorization || c.headers.authorization === INVALID_BEARER))).toBe(true);
+  });
+
+  it("active mode without an authorised target sends no probes", async () => {
+    calls.length = 0;
+    const { ctx, notes } = await collectWeb("https://app.example.com/", "active", getProfile("standard"), fetcher);
+    expect(ctx.probes).toEqual([]);
+    expect(calls.some((c) => c.method && c.method !== "GET")).toBe(false);
+    expect(notes.skipped.some((s) => s.includes("no authorised target"))).toBe(true);
   });
 
   it("active mode never probes a host the page redirected to", async () => {
@@ -147,7 +168,7 @@ describe("collector", () => {
       return { url, finalUrl, status: 200, headers: { "content-type": "text/html" }, body, truncated: false, redirects: [], bytes: body.length };
     };
     calls.length = 0;
-    const { ctx, notes } = await collectWeb("https://verified.example.com/", "active", getProfile("standard"), redirecting);
+    const { ctx, notes } = await collectWeb("https://verified.example.com/", "active", getProfile("standard"), redirecting, undefined, await authorize("verified.example.com"));
     expect(ctx.aiEndpoints).toEqual(["/api/chat"]);
     expect(ctx.probes).toEqual([]);
     expect(calls.some((c) => c.method && c.method !== "GET")).toBe(false);
@@ -158,8 +179,8 @@ describe("collector", () => {
     // /start redirects to / on the same host (submitted with different case).
     const sameHost: Fetcher = async (url, opts) =>
       url === "https://APP.example.com/start" ? { ...(await fetcher("https://app.example.com/", opts)), url } : fetcher(url, opts);
-    const { ctx } = await collectWeb("https://APP.example.com/start", "active", getProfile("standard"), sameHost);
-    expect(ctx.probes.length).toBe(3 + getProfile("standard").burstSize);
+    const { ctx } = await collectWeb("https://APP.example.com/start", "active", getProfile("standard"), sameHost, undefined, await authorize("app.example.com"));
+    expect(ctx.probes.length).toBe(PER_ENDPOINT + getProfile("standard").burstSize);
   });
 
   it("runScan applies manifest rules to discovered documents", async () => {

@@ -6,6 +6,7 @@ import { defineRule } from "./helpers";
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const asObj = (v: unknown): Obj => (isObj(v) ? v : {});
+const asArr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 // ====================================================================== OpenAPI
 
@@ -44,6 +45,7 @@ export const oasNoAuth = defineRule<ManifestContext>(
     id: "MAN-OAS-UNAUTH-WRITE",
     title: "Mutating API operations without authentication",
     owaspCode: "LLM06",
+    cwe: "CWE-306",
     severity: "high",
     confidence: "medium",
     appliesTo: ["manifest"],
@@ -81,6 +83,7 @@ export const oasAiNoLimit = defineRule<ManifestContext>(
     id: "MAN-OAS-AI-NO-LIMIT",
     title: "AI operation documents no rate limiting",
     owaspCode: "LLM10",
+    cwe: "CWE-770",
     severity: "medium",
     confidence: "low",
     appliesTo: ["manifest"],
@@ -120,6 +123,7 @@ export const oasHttpServer = defineRule<ManifestContext>(
     id: "MAN-OAS-PLAINTEXT-SERVER",
     title: "API server declared over plain HTTP",
     owaspCode: "WEB",
+    cwe: "CWE-319",
     severity: "medium",
     confidence: "high",
     appliesTo: ["manifest"],
@@ -202,6 +206,7 @@ export const mcpUnpinned = defineRule<ManifestContext>(
     id: "MAN-MCP-UNPINNED",
     title: "MCP server launched from an unpinned package",
     owaspCode: "LLM03",
+    cwe: "CWE-829",
     severity: "high",
     confidence: "high",
     appliesTo: ["manifest"],
@@ -234,6 +239,7 @@ export const mcpInlineSecret = defineRule<ManifestContext>(
     id: "MAN-MCP-INLINE-SECRET",
     title: "Secret stored inline in MCP config",
     owaspCode: "LLM02",
+    cwe: "CWE-798",
     severity: "critical",
     confidence: "high",
     appliesTo: ["manifest"],
@@ -267,6 +273,7 @@ export const mcpRemoteHttp = defineRule<ManifestContext>(
     id: "MAN-MCP-REMOTE-PLAINTEXT",
     title: "Remote MCP server over plain HTTP",
     owaspCode: "LLM03",
+    cwe: "CWE-319",
     severity: "high",
     confidence: "high",
     appliesTo: ["manifest"],
@@ -289,6 +296,7 @@ export const mcpBroadFs = defineRule<ManifestContext>(
     id: "MAN-MCP-BROAD-FS",
     title: "MCP filesystem access to a root or home directory",
     owaspCode: "LLM06",
+    cwe: "CWE-732",
     severity: "high",
     confidence: "high",
     appliesTo: ["manifest"],
@@ -311,6 +319,7 @@ export const mcpDestructiveUnannotated = defineRule<ManifestContext>(
     id: "MAN-MCP-DESTRUCTIVE-UNANNOTATED",
     title: "Destructive MCP tool without safety annotations",
     owaspCode: "LLM06",
+    cwe: "CWE-862",
     severity: "medium",
     confidence: "medium",
     appliesTo: ["manifest"],
@@ -340,6 +349,7 @@ export const mcpToolPoisoning = defineRule<ManifestContext>(
     id: "MAN-MCP-TOOL-POISONING",
     title: "Instruction-like content in a tool description",
     owaspCode: "LLM01",
+    cwe: "CWE-1427",
     severity: "high",
     confidence: "medium",
     appliesTo: ["manifest"],
@@ -356,4 +366,152 @@ export const mcpToolPoisoning = defineRule<ManifestContext>(
       .map(({ t, m }) => ({ evidence: `Tool "${t.name}": "…${redactText(m![0])}…"`, affectedLocation: `${ctx.filename} → tools.${t.name}.description` })),
 );
 
-export const manifestRules = [oasNoAuth, oasAiNoLimit, oasHttpServer, mcpUnpinned, mcpInlineSecret, mcpRemoteHttp, mcpBroadFs, mcpDestructiveUnannotated, mcpToolPoisoning];
+
+// ====================================================================== additions: read auth, parameters, remote refs
+
+const lineFor = (ctx: ManifestContext, path: Array<string | number>) => {
+  const doc = ctx.docs[0];
+  return doc ? `${ctx.filename}:${doc.line(path)}` : ctx.filename;
+};
+
+export const oasUnauthRead = defineRule<ManifestContext>(
+  {
+    id: "MAN-OAS-UNAUTH-READ",
+    title: "Read operations without authentication",
+    owaspCode: "LLM02",
+    cwe: "CWE-306",
+    severity: "low",
+    confidence: "medium",
+    appliesTo: ["manifest"],
+    description: "GET operations declare no security requirement (and there is no global one). Fine for genuinely public data; a problem for anything user-specific or AI-backed.",
+    businessImpact: "Anyone, or any agent given this spec as tools, can read the data without an identity, and AI-backed reads can be abused for cost.",
+    steps: ["Declare a global security requirement and opt public operations out explicitly with security: [].", "Check each listed operation is meant to be public."],
+    patch: { language: "yaml", code: "security:\n  - bearerAuth: []\npaths:\n  /status:\n    get:\n      security: []   # explicitly public" },
+    references: ["https://spec.openapis.org/oas/v3.1.0#security-requirement-object", "https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/"],
+  },
+  (ctx) => {
+    const doc = openapi(ctx);
+    if (!doc) return [];
+    // Explicit `security: []` is a deliberate public marker: report only operations with nothing declared anywhere.
+    return operations(doc)
+      .filter((o) => o.method === "get" && !Array.isArray(o.op.security) && !Array.isArray(doc.security))
+      .slice(0, 15)
+      .map((o) => ({
+        evidence: `GET ${o.path} has no security requirement`,
+        affectedLocation: lineFor(ctx, ["paths", o.path, o.method]),
+        severity: AI_PATH.test(o.path) ? ("medium" as const) : undefined,
+      }));
+  },
+);
+
+const URL_PARAM = /^(url|uri|link|href|endpoint|webhook|callback|callback_?url|redirect|redirect_?(uri|url)|return_?(to|url)|next|target|src|source_?url|image_?url|fetch_?url|host)$/i;
+const CMD_PARAM = /^(cmd|command|commands|shell|exec|script|code|program|query|sql|expression|eval)$/i;
+const PATH_PARAM = /^(path|file|filename|file_?path|dir|directory|folder)$/i;
+
+function constrained(schema: Obj): boolean {
+  if (Array.isArray(schema.enum) || "const" in schema || typeof schema.pattern === "string") return true;
+  // A URI format with a server-side host allowlist is still advisable, but format: uri at least rejects non-URLs.
+  if (typeof schema.format === "string" && /^(uri|url|uuid|date|date-time|email)$/i.test(schema.format)) return true;
+  return false;
+}
+
+function paramKind(name: string): { kind: string; cwe: string } | null {
+  if (URL_PARAM.test(name)) return { kind: "URL", cwe: "CWE-918" };
+  if (CMD_PARAM.test(name)) return { kind: "command/code", cwe: "CWE-78" };
+  if (PATH_PARAM.test(name)) return { kind: "file path", cwe: "CWE-22" };
+  return null;
+}
+
+export const unconstrainedParam = defineRule<ManifestContext>(
+  {
+    id: "MAN-UNCONSTRAINED-PARAM",
+    title: "URL, command or path parameter without validation",
+    owaspCode: "LLM06",
+    cwe: "CWE-20",
+    severity: "medium",
+    confidence: "medium",
+    appliesTo: ["manifest"],
+    description: "An API parameter or MCP tool input named like a URL, shell command, query or file path is a free-form string with no pattern, enum or format. When an agent fills it from model output, prompt injection reaches SSRF, command execution or path traversal.",
+    businessImpact: "A manipulated agent can make the server fetch internal URLs (cloud metadata), run commands or read arbitrary files.",
+    steps: [
+      "Constrain the schema: enum of allowed values, a strict pattern, or format: uri plus a server-side host allowlist.",
+      "Validate again on the server: the schema is documentation, not enforcement.",
+      "Prefer narrow, typed parameters (e.g. reportId) over free-form URLs, paths or commands.",
+    ],
+    patch: {
+      language: "json",
+      code: `"inputSchema": {
+  "type": "object",
+  "properties": {
+    "url": { "type": "string", "format": "uri", "pattern": "^https://docs\\\\.example\\\\.com/" }
+  },
+  "required": ["url"],
+  "additionalProperties": false
+}`,
+    },
+    references: ["https://genai.owasp.org/llmrisk/llm062025-excessive-agency/", "https://owasp.org/API-Security/editions/2023/en/0xa7-server-side-request-forgery/"],
+  },
+  (ctx) => {
+    const out: RawFinding[] = [];
+    const check = (name: string, schema: Obj, where: string, loc: string) => {
+      const kind = paramKind(name);
+      if (!kind || (schema.type !== undefined && schema.type !== "string") || constrained(schema)) return;
+      out.push({ evidence: `${where}: "${name}" is a free-form ${kind.kind} string`, affectedLocation: loc, cwe: kind.cwe });
+    };
+    const doc = openapi(ctx);
+    if (doc) {
+      for (const o of operations(doc)) {
+        asArr(o.op.parameters).forEach((p, i) => {
+          const param = asObj(p);
+          if (typeof param.name === "string") check(param.name, asObj(param.schema), `${o.method.toUpperCase()} ${o.path} parameter`, lineFor(ctx, ["paths", o.path, o.method, "parameters", i]));
+        });
+        for (const [type, media] of Object.entries(asObj(asObj(o.op.requestBody).content))) {
+          for (const [name, schema] of Object.entries(asObj(asObj(asObj(media).schema).properties))) {
+            check(name, asObj(schema), `${o.method.toUpperCase()} ${o.path} body`, lineFor(ctx, ["paths", o.path, o.method, "requestBody", "content", type, "schema", "properties", name]));
+          }
+        }
+      }
+    }
+    if (ctx.format === "mcp") {
+      const root = asObj(ctx.parsed);
+      const inResult = !Array.isArray(root.tools);
+      const tools = Array.isArray(root.tools) ? root.tools : asArr(asObj(root.result).tools);
+      tools.forEach((t, i) => {
+        const tool = asObj(t);
+        for (const [name, schema] of Object.entries(asObj(asObj(tool.inputSchema).properties))) {
+          const path = inResult ? ["result", "tools", i, "inputSchema", "properties", name] : ["tools", i, "inputSchema", "properties", name];
+          check(name, asObj(schema), `Tool "${String(tool.name ?? i)}" input`, lineFor(ctx, path));
+        }
+      });
+    }
+    return out.slice(0, 25);
+  },
+);
+
+export const oasRemoteRef = defineRule<ManifestContext>(
+  {
+    id: "MAN-OAS-REMOTE-REF",
+    title: "Spec pulls schemas from remote URLs",
+    owaspCode: "LLM03",
+    cwe: "CWE-829",
+    severity: "low",
+    confidence: "high",
+    appliesTo: ["manifest"],
+    description: "$ref points at an external http(s) URL. Whoever controls that URL can change your schemas (and the tool definitions an agent sees) without a change in your repository.",
+    businessImpact: "Supply-chain risk: a changed remote schema can widen inputs, drop validation or inject instructions into agent tool descriptions.",
+    steps: ["Vendor external schemas into the repository and reference them by relative path.", "If you must reference remotely, pin to an immutable, versioned URL you control."],
+    patch: { language: "yaml", code: "$ref: './schemas/address.yaml'   # vendored copy instead of https://…" },
+    references: ["https://genai.owasp.org/llmrisk/llm032025-supply-chain/"],
+  },
+  (ctx) => {
+    if (ctx.format !== "openapi") return [];
+    const out: RawFinding[] = [];
+    ctx.content.split(/\r?\n/).forEach((line, i) => {
+      const m = line.match(/\$ref["']?\s*:\s*["']?(https?:\/\/[^"'\s#]+)/);
+      if (m && out.length < 10) out.push({ evidence: `$ref to ${redactText(m[1])}`, affectedLocation: `${ctx.filename}:${i + 1}` });
+    });
+    return out;
+  },
+);
+
+export const manifestRules = [oasNoAuth, oasAiNoLimit, oasHttpServer, mcpUnpinned, mcpInlineSecret, mcpRemoteHttp, mcpBroadFs, mcpDestructiveUnannotated, mcpToolPoisoning, oasUnauthRead, unconstrainedParam, oasRemoteRef];

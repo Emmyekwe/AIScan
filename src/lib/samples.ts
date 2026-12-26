@@ -79,3 +79,67 @@ paths:
       summary: Delete a ticket
       responses: { "204": { description: deleted } }
 `;
+
+export const SAMPLE_DOCKERFILE = `FROM python:latest
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+COPY . .
+ENV OPENAI_API_KEY=${FAKE_OPENAI}
+ENV FLASK_DEBUG=1
+EXPOSE 8000
+CMD ["gunicorn", "-b", "0.0.0.0:8000", "app:app"]
+`;
+
+export const SAMPLE_K8S = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: assistant-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: assistant-api }
+  template:
+    metadata:
+      labels: { app: assistant-api }
+    spec:
+      hostNetwork: true
+      containers:
+        - name: api
+          image: ghcr.io/example/assistant-api:latest
+          securityContext:
+            privileged: true
+            allowPrivilegeEscalation: true
+          env:
+            - name: NODE_ENV
+              value: development
+            - name: DB_PASSWORD
+              value: "Pr0d-db-Passw0rd-2026"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: assistant-agent
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+`;
+
+export const SAMPLE_NGINX = `server {
+  listen 443 ssl;
+  server_name chat.example.com;
+  ssl_certificate     /etc/ssl/chat.crt;
+  ssl_certificate_key /etc/ssl/chat.key;
+  ssl_protocols TLSv1 TLSv1.1 TLSv1.2;
+  server_tokens on;
+
+  root /var/www/chat;
+
+  location /api/ {
+    add_header Access-Control-Allow-Origin $http_origin;
+    add_header Access-Control-Allow-Credentials true;
+    proxy_pass http://127.0.0.1:3000;
+  }
+}
+`;

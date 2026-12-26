@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import type { RuleMeta } from "@/lib/scanner/types";
 import { OwaspTag, SeverityBadge } from "./ui";
 
-const KIND_LABEL = { url: "URL", code: "Code", manifest: "Manifest" } as const;
+const KIND_LABEL = { url: "URL", code: "Code", manifest: "Config / manifest" } as const;
 
 export function RuleTable({ rules, codes }: { rules: RuleMeta[]; codes: Array<{ code: string; name: string }> }) {
   const [code, setCode] = useState("all");

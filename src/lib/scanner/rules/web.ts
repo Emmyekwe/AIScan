@@ -1,210 +1,24 @@
 import { findSecrets } from "@/lib/security/secretPatterns";
-import { redactText, redactUrl } from "@/lib/security/redact";
+import { maskSecret, redactText, redactUrl } from "@/lib/security/redact";
 import type { RawFinding, WebContext } from "../types";
 import { defineRule, excerpt } from "./helpers";
 
-const h = (ctx: WebContext, name: string) => ctx.headers[name.toLowerCase()];
-
-function parseCsp(csp: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const part of csp.split(";")) {
-    const [name, ...values] = part.trim().split(/\s+/);
-    if (name) out.set(name.toLowerCase(), values);
-  }
-  return out;
+/** All public content we fetched (page, scripts, discovered documents, exposed routes), with a location label. */
+function clientSources(ctx: WebContext): Array<{ where: string; body: string }> {
+  return [
+    { where: redactUrl(ctx.finalUrl), body: ctx.html },
+    ...ctx.scripts.map((s) => ({ where: redactUrl(s.url), body: s.body })),
+    ...ctx.discovered.map((d) => ({ where: redactUrl(new URL(d.path, ctx.finalUrl).toString()), body: d.body })),
+    ...(ctx.exposedRoutes ?? [])
+      .filter((r) => r.status >= 200 && r.status < 300 && !r.softNotFound)
+      .map((r) => ({ where: redactUrl(new URL(r.path, ctx.finalUrl).toString()), body: r.body })),
+  ];
 }
 
-/** All client-side code we fetched, inline and external, with a location label. */
-function clientSources(ctx: WebContext): Array<{ where: string; body: string }> {
+/** Bundles and the page only: system-prompt and vendor-call checks are about client code. */
+function codeSources(ctx: WebContext): Array<{ where: string; body: string }> {
   return [{ where: redactUrl(ctx.finalUrl), body: ctx.html }, ...ctx.scripts.map((s) => ({ where: redactUrl(s.url), body: s.body }))];
 }
-
-// ------------------------------------------------------------------ headers
-
-export const cspMissing = defineRule<WebContext>(
-  {
-    id: "HDR-CSP-MISSING",
-    title: "No Content-Security-Policy on a page that renders AI output",
-    owaspCode: "LLM05",
-    severity: "medium",
-    confidence: "high",
-    appliesTo: ["url"],
-    description: "Without CSP, any HTML or script the model is tricked into emitting (via prompt injection) executes with full page privileges.",
-    businessImpact: "A single injected chat response can steal sessions, exfiltrate conversation history, or act as the signed-in user.",
-    steps: [
-      "Start with a report-only policy to discover what the page loads.",
-      "Restrict script-src to 'self' plus per-request nonces; drop 'unsafe-inline' and 'unsafe-eval'.",
-      "Set object-src 'none', base-uri 'self' and frame-ancestors to your own origins.",
-      "Switch from Content-Security-Policy-Report-Only to enforcing once reports are clean.",
-    ],
-    patch: {
-      language: "ts",
-      code: `// next.config.ts
-const csp = [
-  "default-src 'self'",
-  "script-src 'self'",           // add 'nonce-<value>' via middleware if you need inline scripts
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https:",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "frame-ancestors 'self'",
-].join("; ");
-
-export default {
-  async headers() {
-    return [{ source: "/:path*", headers: [{ key: "Content-Security-Policy", value: csp }] }];
-  },
-};`,
-    },
-    references: ["https://developer.mozilla.org/docs/Web/HTTP/CSP", "https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/"],
-  },
-  (ctx) => (h(ctx, "content-security-policy") ? [] : [{ evidence: "Response has no Content-Security-Policy header.", affectedLocation: redactUrl(ctx.finalUrl) }]),
-);
-
-export const cspUnsafe = defineRule<WebContext>(
-  {
-    id: "HDR-CSP-UNSAFE",
-    title: "CSP allows inline or eval'd script",
-    owaspCode: "LLM05",
-    severity: "medium",
-    confidence: "high",
-    appliesTo: ["url"],
-    description: "'unsafe-inline' or 'unsafe-eval' in script-src lets injected model output run as script, cancelling most of CSP's protection.",
-    businessImpact: "XSS via model output stays exploitable even though a CSP is present, giving a false sense of coverage.",
-    steps: [
-      "Replace 'unsafe-inline' with per-request nonces or hashes.",
-      "Remove 'unsafe-eval'; refactor code that uses eval/new Function.",
-      "Add 'strict-dynamic' if you load scripts from a nonce'd bootstrap.",
-    ],
-    patch: {
-      language: "http",
-      code: `Content-Security-Policy: script-src 'self' 'nonce-{RANDOM_PER_REQUEST}' 'strict-dynamic'; object-src 'none'; base-uri 'self'`,
-    },
-    references: ["https://web.dev/articles/strict-csp"],
-  },
-  (ctx) => {
-    const csp = h(ctx, "content-security-policy");
-    if (!csp) return [];
-    const d = parseCsp(csp);
-    const scriptSrc = d.get("script-src") ?? d.get("default-src") ?? [];
-    const bad = scriptSrc.filter((v) => v === "'unsafe-inline'" || v === "'unsafe-eval'");
-    // 'unsafe-inline' is ignored by browsers when a nonce/hash is present.
-    const hasNonce = scriptSrc.some((v) => v.startsWith("'nonce-") || v.startsWith("'sha"));
-    const effective = hasNonce ? bad.filter((v) => v !== "'unsafe-inline'") : bad;
-    return effective.length
-      ? [{ evidence: `script-src contains ${effective.join(", ")}`, affectedLocation: `${redactUrl(ctx.finalUrl)} (Content-Security-Policy)` }]
-      : [];
-  },
-);
-
-export const corsWildcard = defineRule<WebContext>(
-  {
-    id: "HDR-CORS-PERMISSIVE",
-    title: "Permissive CORS on an AI-serving origin",
-    owaspCode: "LLM02",
-    severity: "medium",
-    confidence: "high",
-    appliesTo: ["url"],
-    description: "Access-Control-Allow-Origin: * lets any website read responses from this origin from a visitor's browser.",
-    businessImpact: "Third-party sites can call your AI endpoints with visitors' network position and read the output, and can burn your model quota.",
-    steps: [
-      "Replace * with an explicit allowlist of your own front-end origins.",
-      "Vary: Origin when the header is computed per request.",
-      "Never combine a reflected or wildcard origin with Access-Control-Allow-Credentials: true.",
-    ],
-    patch: {
-      language: "ts",
-      code: `const ALLOWED = new Set(["https://app.example.com"]);
-
-export function corsHeaders(origin: string | null): Record<string, string> {
-  if (!origin || !ALLOWED.has(origin)) return { Vary: "Origin" };
-  return {
-    "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Methods": "POST",
-    "Access-Control-Allow-Headers": "content-type",
-    Vary: "Origin",
-  };
-}`,
-    },
-    references: ["https://developer.mozilla.org/docs/Web/HTTP/CORS"],
-  },
-  (ctx) => {
-    const acao = h(ctx, "access-control-allow-origin");
-    if (acao !== "*") return [];
-    const creds = h(ctx, "access-control-allow-credentials") === "true";
-    return [
-      {
-        evidence: `Access-Control-Allow-Origin: *${creds ? " with Access-Control-Allow-Credentials: true" : ""}`,
-        affectedLocation: redactUrl(ctx.finalUrl),
-        severity: creds ? "high" : "medium",
-      },
-    ];
-  },
-);
-
-export const referrerPolicy = defineRule<WebContext>(
-  {
-    id: "HDR-REFERRER-POLICY",
-    title: "Weak or missing Referrer-Policy",
-    owaspCode: "LLM02",
-    severity: "low",
-    confidence: "high",
-    appliesTo: ["url"],
-    description: "Chat apps often put conversation IDs, share tokens or prompts in URLs; a weak Referrer-Policy sends them to every third-party resource and outbound link.",
-    businessImpact: "Conversation identifiers and query strings leak to analytics, CDNs and linked sites.",
-    steps: ["Send Referrer-Policy: strict-origin-when-cross-origin (or no-referrer on chat/share pages)."],
-    patch: { language: "http", code: "Referrer-Policy: strict-origin-when-cross-origin" },
-    references: ["https://developer.mozilla.org/docs/Web/HTTP/Headers/Referrer-Policy"],
-  },
-  (ctx) => {
-    const rp = h(ctx, "referrer-policy")?.toLowerCase();
-    if (!rp) return [{ evidence: "No Referrer-Policy header (browsers default to strict-origin-when-cross-origin, but older clients and meta overrides vary).", affectedLocation: redactUrl(ctx.finalUrl), severity: "info" }];
-    if (/unsafe-url|no-referrer-when-downgrade/.test(rp)) return [{ evidence: `Referrer-Policy: ${rp}`, affectedLocation: redactUrl(ctx.finalUrl) }];
-    return [];
-  },
-);
-
-export const hsts = defineRule<WebContext>(
-  {
-    id: "HDR-HSTS-MISSING",
-    title: "HTTPS origin without HSTS",
-    owaspCode: "WEB",
-    severity: "low",
-    confidence: "high",
-    appliesTo: ["url"],
-    description: "Without Strict-Transport-Security, first visits can be downgraded to HTTP and prompts, responses and tokens read in transit.",
-    businessImpact: "Network attackers on shared Wi-Fi can read or tamper with AI conversations.",
-    steps: ["Send Strict-Transport-Security: max-age=31536000; includeSubDomains once all subdomains serve HTTPS."],
-    patch: { language: "http", code: "Strict-Transport-Security: max-age=31536000; includeSubDomains" },
-    references: ["https://developer.mozilla.org/docs/Web/HTTP/Headers/Strict-Transport-Security"],
-  },
-  (ctx) =>
-    ctx.finalUrl.startsWith("https:") && !h(ctx, "strict-transport-security")
-      ? [{ evidence: "No Strict-Transport-Security header on HTTPS response.", affectedLocation: redactUrl(ctx.finalUrl) }]
-      : [],
-);
-
-export const framing = defineRule<WebContext>(
-  {
-    id: "HDR-FRAMING",
-    title: "AI interface can be framed by other sites",
-    owaspCode: "WEB",
-    severity: "low",
-    confidence: "high",
-    appliesTo: ["url"],
-    description: "Without frame-ancestors or X-Frame-Options, another site can embed your assistant and trick users into clicking agent actions (clickjacking).",
-    businessImpact: "Users can be induced to approve tool actions or reveal data inside an invisible frame.",
-    steps: ["Add frame-ancestors 'self' to CSP (preferred) or X-Frame-Options: DENY."],
-    patch: { language: "http", code: "Content-Security-Policy: frame-ancestors 'self'\nX-Frame-Options: DENY" },
-    references: ["https://owasp.org/www-community/attacks/Clickjacking"],
-  },
-  (ctx) => {
-    const csp = h(ctx, "content-security-policy") ?? "";
-    if (/frame-ancestors/i.test(csp) || h(ctx, "x-frame-options")) return [];
-    return [{ evidence: "Neither CSP frame-ancestors nor X-Frame-Options is set.", affectedLocation: redactUrl(ctx.finalUrl) }];
-  },
-);
 
 // -------------------------------------------------------------- page content
 
@@ -213,10 +27,11 @@ export const clientSecrets = defineRule<WebContext>(
     id: "WEB-CLIENT-SECRET",
     title: "API key or token shipped to the browser",
     owaspCode: "LLM02",
+    cwe: "CWE-798",
     severity: "critical",
     confidence: "high",
     appliesTo: ["url"],
-    description: "A credential pattern was found in HTML or a JavaScript bundle served to every visitor.",
+    description: "A credential pattern was found in a public response: the page HTML, a JavaScript bundle, a discovered API document or an exposed route.",
     businessImpact: "Anyone can copy the key and run up model spend, read your provider data, or impersonate your app.",
     steps: [
       "Revoke and rotate the exposed key at the provider immediately.",
@@ -246,7 +61,7 @@ export async function POST(req: Request) {
     const out: RawFinding[] = [];
     for (const src of clientSources(ctx)) {
       for (const m of findSecrets(src.body)) {
-        out.push({ evidence: `${m.label}: ${redactText(m.secret)}`, affectedLocation: src.where, confidence: m.patternId === "generic_secret" ? "medium" : "high" });
+        out.push({ evidence: `${m.label}: ${maskSecret(m.secret, m.patternId)}`, affectedLocation: src.where, confidence: m.patternId === "generic_secret" ? "medium" : "high" });
       }
     }
     return out.slice(0, 20);
@@ -260,6 +75,7 @@ export const directVendorCall = defineRule<WebContext>(
     id: "WEB-DIRECT-LLM-CALL",
     title: "Browser calls an LLM provider API directly",
     owaspCode: "LLM10",
+    cwe: "CWE-602",
     severity: "high",
     confidence: "medium",
     appliesTo: ["url"],
@@ -280,7 +96,7 @@ await fetch("/api/chat", { method: "POST", body: JSON.stringify({ message }) });
   },
   (ctx) => {
     const out: RawFinding[] = [];
-    for (const src of clientSources(ctx)) {
+    for (const src of codeSources(ctx)) {
       const seen = new Set<string>();
       for (const m of src.body.matchAll(VENDOR_HOSTS)) {
         if (seen.has(m[1])) continue;
@@ -300,6 +116,7 @@ export const clientSystemPrompt = defineRule<WebContext>(
     id: "WEB-CLIENT-SYSTEM-PROMPT",
     title: "System prompt shipped in client bundle",
     owaspCode: "LLM07",
+    cwe: "CWE-200",
     severity: "medium",
     confidence: "medium",
     appliesTo: ["url"],
@@ -320,7 +137,7 @@ export const SYSTEM_PROMPT = \`You are the support assistant for Example Inc...\
   },
   (ctx) => {
     const out: RawFinding[] = [];
-    for (const src of clientSources(ctx)) {
+    for (const src of codeSources(ctx)) {
       for (const re of [SYSTEM_PROMPT_IN_JS, SYSTEM_KEY_IN_JS]) {
         for (const m of src.body.matchAll(re)) {
           out.push({ evidence: `System prompt text: "${redactText(m[1].slice(0, 120))}…"`, affectedLocation: src.where });
@@ -337,6 +154,7 @@ export const exposedAiDocs = defineRule<WebContext>(
     id: "WEB-AI-SURFACE-DISCLOSED",
     title: "Public AI/agent capability document",
     owaspCode: "LLM06",
+    cwe: "CWE-200",
     severity: "info",
     confidence: "high",
     appliesTo: ["url"],
@@ -373,4 +191,4 @@ export const aiEndpointsFound = defineRule<WebContext>(
   (ctx) => (ctx.mode === "passive" && ctx.aiEndpoints.length ? [{ evidence: ctx.aiEndpoints.slice(0, 8).join(", "), affectedLocation: redactUrl(ctx.finalUrl) }] : []),
 );
 
-export const webRules = [cspMissing, cspUnsafe, corsWildcard, referrerPolicy, hsts, framing, clientSecrets, directVendorCall, clientSystemPrompt, exposedAiDocs, aiEndpointsFound];
+export const webRules = [clientSecrets, directVendorCall, clientSystemPrompt, exposedAiDocs, aiEndpointsFound];

@@ -199,7 +199,7 @@ test.describe("scan flow", () => {
     expect(md.headers()["content-type"]).toContain("text/markdown");
     expect(await md.text()).toContain("# ScanAI report");
     const json = await (await page.request.get(`/api/scans/${id}/export?format=json`)).json();
-    expect(json.schema).toBe("scanai/report@1");
+    expect(json.schema).toBe("scanai/report@2");
     expect(JSON.stringify(json)).not.toContain("Zq3xV9mK2pL7wR4tY8uN1bC6dF0gH5jA");
 
     // Scan appears in the recent list.

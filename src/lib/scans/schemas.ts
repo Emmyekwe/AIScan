@@ -9,6 +9,17 @@ export const UrlScanRequest = z.object({
   url: publicUrlSchema,
   mode: z.enum(["passive", "active"]).default("passive"),
   consent: z.boolean().default(false),
+  /** Same-origin paths that must reject unauthenticated requests (active mode only). Paths only: never credentials. */
+  protectedPaths: z
+    .array(
+      z
+        .string()
+        .trim()
+        .max(200)
+        .regex(/^\/(?!\/)[^\s#]*$/, "Protected paths must start with / and contain no spaces"),
+    )
+    .max(5, "At most 5 protected paths")
+    .default([]),
   profile,
 });
 

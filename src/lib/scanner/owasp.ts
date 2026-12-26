@@ -28,6 +28,7 @@ export const OWASP_CATEGORIES: OwaspCategory[] = [
   { code: "LLM09", name: "Misinformation", summary: "Ungrounded output presented as fact. Requires evaluation and UX review; not statically detectable.", url: `${BASE}/llm092025-misinformation/`, automation: "manual" },
   { code: "LLM10", name: "Unbounded Consumption", summary: "No token caps, timeouts, auth or rate limits on model-backed endpoints, enabling cost and capacity abuse.", url: `${BASE}/llm102025-unbounded-consumption/`, automation: "automated" },
   { code: "WEB", name: "Web hardening (AI-compounding)", summary: "Classic web controls (CSP, CORS, Referrer-Policy, framing) whose absence turns model-output bugs into exploitable ones.", url: "https://owasp.org/www-project-secure-headers/", automation: "automated" },
+  { code: "INFRA", name: "Deployment hardening", summary: "Container, orchestration and web-server settings (root users, privileged pods, broad mounts, RBAC wildcards, debug flags) that decide how far a compromised AI service can reach. Each finding also carries a CWE.", url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html", automation: "automated" },
 ];
 
 export const OWASP_BY_CODE = Object.fromEntries(OWASP_CATEGORIES.map((c) => [c.code, c])) as Record<

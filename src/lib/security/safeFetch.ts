@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import type { LookupFunction } from "node:net";
+import type { TLSSocket } from "node:tls";
 import {
   SsrfError,
   assertUrlPolicy,
@@ -18,6 +19,8 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  /** false: return a 3xx response as-is (status + location) instead of following it. */
+  followRedirects?: boolean;
   /** Injection points for tests. Production code uses the defaults. */
   resolver?: Resolver;
   isBlocked?: IpPolicy;
@@ -34,6 +37,35 @@ export interface SafeResponse {
   truncated: boolean;
   redirects: string[];
   bytes: number;
+  /** Negotiated TLS details of the final hop (https only). */
+  tls?: TlsInfo;
+}
+
+export interface TlsInfo {
+  protocol: string | null;
+  validTo: string | null;
+  daysRemaining: number | null;
+  issuer: string | null;
+}
+
+/** Read protocol and certificate metadata from a connected TLS socket. Never throws. */
+export function readTlsInfo(socket: unknown, now = Date.now()): TlsInfo | undefined {
+  const s = socket as Partial<TLSSocket> | null;
+  if (!s || typeof s.getPeerCertificate !== "function") return undefined;
+  try {
+    const cert = s.getPeerCertificate();
+    const validTo = cert?.valid_to ? new Date(cert.valid_to) : null;
+    const ok = validTo && !Number.isNaN(validTo.getTime());
+    const issuer = cert?.issuer ? [cert.issuer.O, cert.issuer.CN].filter(Boolean).join(" / ") || null : null;
+    return {
+      protocol: typeof s.getProtocol === "function" ? s.getProtocol() : null,
+      validTo: ok ? validTo.toISOString() : null,
+      daysRemaining: ok ? Math.floor((validTo.getTime() - now) / 86_400_000) : null,
+      issuer,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 const DEFAULT_MAX_BYTES = Number(process.env.FETCH_MAX_BYTES ?? 1024 * 1024);
@@ -60,7 +92,7 @@ function requestOnce(
   address: string,
   opts: Required<Pick<SafeFetchOptions, "method" | "maxBytes" | "timeoutMs">> & SafeFetchOptions,
   isBlocked: IpPolicy,
-): Promise<{ status: number; headers: Record<string, string>; body: string; truncated: boolean; bytes: number }> {
+): Promise<{ status: number; headers: Record<string, string>; body: string; truncated: boolean; bytes: number; tls?: TlsInfo }> {
   return new Promise((resolve, reject) => {
     const lookup: LookupFunction = (_hostname, options, callback) => {
       if (isBlocked(address)) {
@@ -93,6 +125,7 @@ function requestOnce(
         },
       },
       (res) => {
+        const tls = url.protocol === "https:" ? readTlsInfo(res.socket) : undefined;
         const chunks: Buffer[] = [];
         let bytes = 0;
         let truncated = false;
@@ -120,6 +153,7 @@ function requestOnce(
             body: Buffer.concat(chunks).toString("utf8"),
             truncated,
             bytes: Math.min(bytes, opts.maxBytes),
+            tls,
           });
         };
         res.on("end", finish);
@@ -168,7 +202,7 @@ export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}):
     const res = await requestOnce(url, address, { ...opts, method, body }, isBlocked);
 
     const location = res.headers["location"];
-    if (res.status >= 300 && res.status < 400 && location) {
+    if (res.status >= 300 && res.status < 400 && location && options.followRedirects !== false) {
       if (hop >= maxRedirects) throw new SsrfError("Too many redirects", "too_many_redirects");
       const next = new URL(location, url).toString();
       // Re-validate the redirect target with the full policy (no skip): an
@@ -192,6 +226,7 @@ export async function safeFetch(rawUrl: string, options: SafeFetchOptions = {}):
       truncated: res.truncated,
       redirects,
       bytes: res.bytes,
+      tls: res.tls,
     };
   }
 }

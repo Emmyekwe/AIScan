@@ -1,10 +1,24 @@
-import type { Rule, RuleMeta, ScanContext } from "../types";
+import { httpSurfaceRules } from "../http-surface";
+import type { Rule, RuleMeta, ScanContext, ScannerModule } from "../types";
 import { activeRules } from "./active";
 import { codeRules } from "./code";
+import { configRules } from "./config";
 import { manifestRules } from "./manifest";
 import { webRules } from "./web";
 
-export const ALL_RULES = [...webRules, ...activeRules, ...codeRules, ...manifestRules] as unknown as Rule<ScanContext>[];
+/** Stamp each rule with the scanner module it belongs to. */
+function tag<C extends ScanContext>(rules: Rule<C>[], module: ScannerModule): Rule<ScanContext>[] {
+  return rules.map((r) => ({ ...r, meta: { ...r.meta, module } })) as unknown as Rule<ScanContext>[];
+}
+
+export const ALL_RULES: Rule<ScanContext>[] = [
+  ...tag(httpSurfaceRules, "http-surface"),
+  ...tag(webRules, "http-surface"),
+  ...tag(activeRules, "ai-behavior"),
+  ...tag(codeRules, "code"),
+  ...tag(manifestRules, "static-config"),
+  ...tag(configRules, "static-config"),
+];
 
 export const RULE_CATALOG: RuleMeta[] = ALL_RULES.map((r) => r.meta);
 

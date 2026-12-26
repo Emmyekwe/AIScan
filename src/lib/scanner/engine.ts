@@ -1,14 +1,24 @@
 import { createHash } from "node:crypto";
 import { getProfile, SCAN_TIME_BUDGET_MS, type ScanProfile } from "@/lib/config/profiles";
 import { redactText } from "@/lib/security/redact";
+import type { AuthorizedTarget } from "./ai-behavior";
 import { buildCodeContext, buildManifestContext, collectWeb, type CollectNotes, type Fetcher } from "./collect";
+import { moduleForRuleId } from "./finding";
+import { gradeHeaders, type HeaderGrade } from "./http-surface";
 import { OWASP_BY_CODE } from "./owasp";
 import { ALL_RULES } from "./rules";
 import { CONFIDENCE_FACTOR, compareFindings, priorityFor, riskGrade, riskScore, severityCounts, type RiskGrade } from "./scoring";
 import type { Finding, ScanContext, ScanMode } from "./types";
 
 export type ScanInput =
-  | { kind: "url"; url: string; mode: ScanMode; profile: string }
+  | {
+      kind: "url";
+      url: string;
+      mode: ScanMode;
+      profile: string;
+      /** Required for active checks: issued by authorizeBehaviorTarget() after the ownership gate. */
+      behavior?: { target: AuthorizedTarget; protectedPaths: string[] };
+    }
   | { kind: "code"; content: string; filename?: string; profile: string }
   | { kind: "manifest"; content: string; filename?: string; profile: string };
 
@@ -34,6 +44,10 @@ export interface ScanResult {
     aiEndpoints?: string[];
     language?: string;
     manifestFormat?: string;
+    manifestParseError?: string;
+    headerGrades?: HeaderGrade[];
+    tls?: { protocol: string | null; validTo: string | null; daysRemaining: number | null; issuer: string | null } | null;
+    activeRequests?: number;
   };
 }
 
@@ -75,7 +89,9 @@ export function runRules(ctx: ScanContext, opts: { mode?: ScanMode; profile?: Sc
       findings.set(id, {
         id,
         ruleId: meta.id,
+        module: meta.module ?? moduleForRuleId(meta.id),
         owaspCode: meta.owaspCode,
+        cwe: r.cwe ?? meta.cwe ?? null,
         title: meta.title,
         severity: r.severity ?? meta.severity,
         confidence,
@@ -134,7 +150,7 @@ export async function runScan(input: ScanInput, deps: { fetcher?: Fetcher } = {}
   };
 
   if (input.kind === "url") {
-    const { ctx, notes } = await collectWeb(input.url, input.mode, profile, deps.fetcher, deadline);
+    const { ctx, notes, activeRequests } = await collectWeb(input.url, input.mode, profile, deps.fetcher, deadline, input.behavior);
     absorb(runRules(ctx, { mode: input.mode, profile }));
     // Discovered OpenAPI/MCP documents get the full manifest rule set.
     for (const doc of ctx.discovered) {
@@ -144,6 +160,9 @@ export async function runScan(input: ScanInput, deps: { fetcher?: Fetcher } = {}
     stats.collect = notes;
     stats.discoveredDocuments = ctx.discovered.length;
     stats.aiEndpoints = ctx.aiEndpoints;
+    stats.headerGrades = gradeHeaders(ctx.headers, ctx.finalUrl);
+    stats.tls = ctx.transport?.tls ?? null;
+    if (input.mode === "active") stats.activeRequests = activeRequests;
   } else if (input.kind === "code") {
     const ctx = buildCodeContext(input.content, input.filename);
     stats.language = ctx.language;
@@ -151,6 +170,7 @@ export async function runScan(input: ScanInput, deps: { fetcher?: Fetcher } = {}
   } else {
     const ctx = buildManifestContext(input.content, input.filename);
     stats.manifestFormat = ctx.format;
+    if (ctx.parseError) stats.manifestParseError = ctx.parseError.slice(0, 200);
     absorb(runRules(ctx, { profile }));
   }
 

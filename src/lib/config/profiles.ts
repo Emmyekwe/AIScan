@@ -26,7 +26,7 @@ export const SCAN_PROFILES: ScanProfile[] = [
     minConfidence: "medium",
     discovery: false,
     maxProbeEndpoints: 1,
-    burstSize: 3,
+    burstSize: 5,
   },
   {
     id: "standard",
@@ -37,7 +37,7 @@ export const SCAN_PROFILES: ScanProfile[] = [
     minConfidence: "low",
     discovery: true,
     maxProbeEndpoints: 2,
-    burstSize: 4,
+    burstSize: 8,
   },
   {
     id: "deep",
@@ -48,7 +48,7 @@ export const SCAN_PROFILES: ScanProfile[] = [
     minConfidence: "low",
     discovery: true,
     maxProbeEndpoints: 3,
-    burstSize: 5,
+    burstSize: 10,
   },
 ];
 

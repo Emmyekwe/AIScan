@@ -4,6 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Finding, Severity } from "@/lib/scanner/types";
 import { SEVERITIES } from "@/lib/scanner/types";
 import { OWASP_BY_CODE } from "@/lib/scanner/owasp";
+
+const MODULE_LABEL: Record<string, string> = {
+  "http-surface": "HTTP surface scan",
+  "static-config": "Config and manifest scan",
+  "ai-behavior": "Authorised behaviour checks",
+  code: "Code scan",
+};
 import { CopyButton } from "./CopyButton";
 import { OwaspTag, SEVERITY_STYLE, SeverityBadge } from "./ui";
 
@@ -185,6 +192,18 @@ function FindingDrawer({ finding: f, onClose }: { finding: Finding; onClose: () 
                 f.owaspCode
               )}
             </dd>
+            {f.cwe && (
+              <>
+                <dt className="label pt-0.5">Weakness</dt>
+                <dd>
+                  <a href={`https://cwe.mitre.org/data/definitions/${f.cwe.replace("CWE-", "")}.html`} target="_blank" rel="noreferrer noopener" className="text-accent underline underline-offset-2">
+                    {f.cwe}
+                  </a>
+                </dd>
+              </>
+            )}
+            <dt className="label pt-0.5">Found by</dt>
+            <dd>{MODULE_LABEL[f.module] ?? f.module}</dd>
           </dl>
 
           <div>

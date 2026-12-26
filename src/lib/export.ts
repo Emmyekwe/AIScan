@@ -1,10 +1,11 @@
+import { toScanFinding } from "@/lib/scanner/finding";
 import { OWASP_BY_CODE } from "@/lib/scanner/owasp";
 import { severityCounts } from "@/lib/scanner/scoring";
 import type { ScanView } from "@/lib/scans/repository";
 
 export function toJsonReport(scan: ScanView) {
   return {
-    schema: "scanai/report@1",
+    schema: "scanai/report@2",
     generatedAt: new Date().toISOString(),
     scan: {
       id: scan.id,
@@ -20,7 +21,8 @@ export function toJsonReport(scan: ScanView) {
       aiSummary: scan.aiSummary,
       severityCounts: severityCounts(scan.findings),
     },
-    findings: scan.findings,
+    // Normalised ScanFinding shape (re-redacted). References stay in the Markdown report.
+    findings: scan.findings.map(toScanFinding),
     checklist: scan.checklist,
   };
 }
@@ -65,7 +67,7 @@ export function toMarkdownReport(scan: ScanView): string {
     lines.push(
       `### ${i + 1}. ${f.title}`,
       "",
-      `- **Rule:** \`${f.ruleId}\` · **OWASP:** ${f.owaspCode} ${OWASP_BY_CODE[f.owaspCode]?.name ?? ""}`,
+      `- **Rule:** \`${f.ruleId}\` · **OWASP:** ${f.owaspCode} ${OWASP_BY_CODE[f.owaspCode]?.name ?? ""}${f.cwe ? ` · **CWE:** ${f.cwe}` : ""}`,
       `- **Severity:** ${f.severity} · **Confidence:** ${f.confidence}`,
       `- **Location:** \`${f.affectedLocation}\``,
       `- **Evidence:** ${f.evidence}`,
