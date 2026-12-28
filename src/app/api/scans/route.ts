@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     return handleError(err);
   }
   const cfg = rateLimitConfig();
-  const rl = limit("scan", caller, caller.hasApiKey ? cfg.scansPerMinApiKey : cfg.scansPerMin);
+  const rl = await limit("scan", caller, caller.hasApiKey ? cfg.scansPerMinApiKey : cfg.scansPerMin);
   if (!rl.allowed) return jsonError(429, "rate_limited", `Too many scans. Try again in ${rl.retryAfterSec}s.`, {}, rateHeaders(rl));
 
   let input: ScanInput;

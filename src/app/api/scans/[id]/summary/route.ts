@@ -15,7 +15,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/scans/[id]/summ
   const provider = getProvider();
   if (!provider.enabled) return jsonError(409, "provider_disabled", new ProviderDisabledError().message);
 
-  const rl = limit("summary", caller, rateLimitConfig().summaryPerMin);
+  const rl = await limit("summary", caller, rateLimitConfig().summaryPerMin);
   if (!rl.allowed) return jsonError(429, "rate_limited", `Try again in ${rl.retryAfterSec}s.`, {}, rateHeaders(rl));
 
   const { id } = await ctx.params;

@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { CONTENT_MAX_BYTES, SCAN_PROFILES, SCAN_TIME_BUDGET_MS } from "@/lib/config/profiles";
 import { requireAdmin } from "@/lib/auth/session";
 import { getProvider } from "@/lib/llm";
-import { configuredApiKeys, rateLimitConfig } from "@/lib/security/rateLimit";
+import { configuredApiKeys, rateLimitConfig, rateStoreKind } from "@/lib/security/rateLimit";
 import { ALLOWED_PORTS } from "@/lib/security/ssrf";
 import { VERIFY_TTL_DAYS } from "@/lib/verification/ownership";
 
@@ -72,6 +72,16 @@ async function SettingsContent() {
             k="Client identity"
             env="TRUST_PROXY"
             v={rl.trustProxy ? "X-Forwarded-For (trusted proxy)" : "Shared bucket: no trusted proxy configured, so client IP headers are ignored"}
+          />
+          <Row
+            k="Limit store"
+            env="UPSTASH_REDIS_REST_URL"
+            v={
+              <>
+                <StatusDot ok={rateStoreKind() === "redis"} />
+                {rateStoreKind() === "redis" ? "Redis (shared by all instances)" : "Memory (per instance; set up Redis before running more than one)"}
+              </>
+            }
           />
         </dl>
       </section>

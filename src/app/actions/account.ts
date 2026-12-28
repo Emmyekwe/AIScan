@@ -25,7 +25,7 @@ export async function changePassword(_prev: AccountActionState, form: FormData):
   if (!user) return { error: "Your session has ended. Sign in again." };
 
   // Guessing the current password through this form is rate limited like sign-in.
-  const r = rateStore.take(`pwchange:${hashRequester(`${user.id}:${clientIp(await headers())}`)}`, Math.max(1, Math.floor(rateLimitConfig().authPerMin / 2)));
+  const r = await rateStore.take(`pwchange:${hashRequester(`${user.id}:${clientIp(await headers())}`)}`, Math.max(1, Math.floor(rateLimitConfig().authPerMin / 2)));
   if (!r.allowed) return { error: `Too many attempts. Try again in ${r.retryAfterSec} seconds.` };
 
   const parsed = ChangePassword.safeParse({ current: form.get("current"), next: form.get("next") });
