@@ -3,7 +3,9 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { CONTENT_MAX_BYTES, SCAN_PROFILES, SCAN_TIME_BUDGET_MS } from "@/lib/config/profiles";
 import { requireAdmin } from "@/lib/auth/session";
+import { legalConfig } from "@/lib/config/legal";
 import { getProvider } from "@/lib/llm";
+import { scanRetentionDays } from "@/lib/scans/retention";
 import { configuredApiKeys, rateLimitConfig, rateStoreKind } from "@/lib/security/rateLimit";
 import { ALLOWED_PORTS } from "@/lib/security/ssrf";
 import { VERIFY_TTL_DAYS } from "@/lib/verification/ownership";
@@ -54,6 +56,8 @@ async function SettingsContent() {
   const provider = getProvider();
   const apiKeys = configuredApiKeys().length;
   const verifySecretOk = (process.env.VERIFY_TOKEN_SECRET ?? "").length >= 16;
+  const legal = legalConfig();
+  const cronOk = (process.env.CRON_SECRET ?? "").length >= 16;
   const dbKind = (process.env.DATABASE_URL ?? "").startsWith("file:") ? "SQLite" : "PostgreSQL";
 
   return (
@@ -122,6 +126,28 @@ async function SettingsContent() {
             }
           />
           <Row k="Database" env="DATABASE_URL" v={dbKind} />
+          <Row
+            k="Legal contact email"
+            env="LEGAL_CONTACT_EMAIL"
+            v={
+              <>
+                <StatusDot ok={!!legal.contactEmail} />
+                {legal.contactEmail ? "Set (shown on Privacy Policy and Terms)" : "Not set: required before going public; the legal pages show a placeholder"}
+              </>
+            }
+          />
+          <Row k="Operator named on legal pages" env="LEGAL_OPERATOR_NAME" v={legal.operator} />
+          <Row k="Scan report retention" env="SCAN_RETENTION_DAYS" v={`${scanRetentionDays()} days`} />
+          <Row
+            k="Daily purge job"
+            env="CRON_SECRET"
+            v={
+              <>
+                <StatusDot ok={cronOk} />
+                {cronOk ? "Set" : "Not set: the daily purge is refused; expired reports are still hidden and removed after new scans"}
+              </>
+            }
+          />
         </dl>
         <p className="text-xs text-muted">Values are never displayed, only whether they are set.</p>
       </section>

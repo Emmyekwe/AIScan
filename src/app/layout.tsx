@@ -70,6 +70,14 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-muted">
             <span>Findings map to the OWASP Top 10 for LLM Applications (2025).</span>
             <span>Only scan systems you are authorised to test.</span>
+            <nav aria-label="Legal" className="flex gap-4">
+              <Link href="/privacy" className="underline-offset-2 hover:text-ink hover:underline">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="underline-offset-2 hover:text-ink hover:underline">
+                Terms &amp; Disclaimer
+              </Link>
+            </nav>
             <span>Built by emmyekwe</span>
           </div>
         </footer>

@@ -6,7 +6,9 @@ import { log } from "@/lib/security/logger";
 import { rateLimitConfig } from "@/lib/security/rateLimit";
 import { SsrfError, resolvePublicAddresses } from "@/lib/security/ssrf";
 import { BehaviorGateError, authorizeBehaviorTarget } from "@/lib/scanner/ai-behavior";
-import { normalizeHost } from "@/lib/verification/ownership";
+import { isVerificationFresh, normalizeHost } from "@/lib/verification/ownership";
+import { purgeExpiredScansThrottled } from "@/lib/scans/retention";
+import { after } from "next/server";
 
 export async function GET(req: Request) {
   try {
@@ -35,7 +37,9 @@ export async function POST(req: Request) {
       const host = normalizeHost(new URL(body.url).hostname);
       // Resolve now so private/reserved targets are rejected before any record is written.
       await resolvePublicAddresses(host);
-      input = { kind: "url", url: body.url, mode: body.mode, profile: body.profile };
+      // Sensitive-path checks run only for the site's verified owner (see collectWeb).
+      const verification = await getVerification(caller.user.id, host);
+      input = { kind: "url", url: body.url, mode: body.mode, profile: body.profile, ownerVerified: isVerificationFresh(verification?.verifiedAt) };
       if (body.mode === "active") {
         // The ownership gate lives in the behaviour module; the verification must be this user's own.
         const target = await authorizeBehaviorTarget({ userId: caller.user.id, host, consent: body.consent }, { getVerification }).catch((err) => {
@@ -50,6 +54,9 @@ export async function POST(req: Request) {
     if (err instanceof SsrfError) return jsonError(422, err.code, err.message);
     return handleError(err);
   }
+
+  // Delete expired reports once the response has been sent, so scans never wait on it.
+  after(purgeExpiredScansThrottled);
 
   const started = Date.now();
   const id = await createScanRecord(input, caller.requesterHash, caller.user.id);

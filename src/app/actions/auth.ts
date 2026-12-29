@@ -13,7 +13,7 @@ import { clientIp, hashRequester, rateLimitConfig, rateStore } from "@/lib/secur
 export interface AuthFormState {
   /** Shown above the form. */
   error?: string;
-  fieldErrors?: { email?: string; password?: string };
+  fieldErrors?: { email?: string; password?: string; terms?: string };
   /** Echoed back so the email field keeps its value after an error. Never the password. */
   email?: string;
 }
@@ -41,6 +41,8 @@ export async function signUp(_prev: AuthFormState, form: FormData): Promise<Auth
 
   const parsed = SignUpSchema.safeParse({ email, password: form.get("password") });
   if (!parsed.success) return { fieldErrors: firstErrors(parsed.error.issues), email };
+  // Accounts exist only for people who agreed to the Terms (authorised testing only) and read the Privacy Policy.
+  if (form.get("acceptTerms") !== "on") return { fieldErrors: { terms: "Accept the Terms of Use and Privacy Policy to create an account." }, email };
 
   try {
     const user = await prisma.user.create({

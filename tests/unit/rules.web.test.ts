@@ -183,6 +183,28 @@ describe("collector", () => {
     expect(ctx.probes.length).toBe(PER_ENDPOINT + getProfile("standard").burstSize);
   });
 
+  it("never requests sensitive paths on a site the user has not verified", async () => {
+    calls.length = 0;
+    const { ctx, notes } = await collectWeb("https://app.example.com/", "passive", getProfile("standard"), fetcher);
+    expect(ctx.exposedRoutes).toEqual([]);
+    const paths = calls.map((c) => new URL(c.url).pathname);
+    for (const p of ["/.env", "/actuator/env", "/admin", "/metrics"]) expect(paths).not.toContain(p);
+    expect(notes.skipped.some((s) => s.includes("verified owner"))).toBe(true);
+  });
+
+  it("checks sensitive paths for the verified owner, but not after a redirect to another host", async () => {
+    calls.length = 0;
+    await collectWeb("https://app.example.com/", "passive", getProfile("standard"), fetcher, undefined, undefined, true);
+    expect(calls.map((c) => new URL(c.url).pathname)).toContain("/.env");
+
+    calls.length = 0;
+    const offsite: Fetcher = async (url, opts) =>
+      url === "https://verified.example.com/" ? { ...(await fetcher("https://app.example.com/", opts)), finalUrl: "https://victim.example.org/" } : fetcher(url, opts);
+    const { ctx } = await collectWeb("https://verified.example.com/", "passive", getProfile("standard"), offsite, undefined, undefined, true);
+    expect(ctx.exposedRoutes).toEqual([]);
+    expect(calls.some((c) => c.url.endsWith("/.env"))).toBe(false);
+  });
+
   it("runScan applies manifest rules to discovered documents", async () => {
     const result = await runScan({ kind: "url", url: "https://app.example.com/", mode: "passive", profile: "standard" }, { fetcher });
     const ids = result.findings.map((f) => f.ruleId);

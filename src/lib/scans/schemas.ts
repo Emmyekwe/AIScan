@@ -4,11 +4,17 @@ import { publicUrlSchema } from "@/lib/security/ssrf";
 
 const profile = z.enum(PROFILE_IDS).default("standard");
 
+export const CONSENT_MESSAGE = "Confirm that you own this website or have permission from its owner to test it.";
+
 export const UrlScanRequest = z.object({
   kind: z.literal("url"),
   url: publicUrlSchema,
   mode: z.enum(["passive", "active"]).default("passive"),
-  consent: z.boolean().default(false),
+  /** Every URL scan needs the requester's statement that they own the site or may test it. */
+  consent: z
+    .boolean({ error: CONSENT_MESSAGE })
+    .default(false)
+    .refine((v) => v, CONSENT_MESSAGE),
   /** Same-origin paths that must reject unauthenticated requests (active mode only). Paths only: never credentials. */
   protectedPaths: z
     .array(

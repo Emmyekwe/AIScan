@@ -12,9 +12,10 @@ const COPY = {
 
 export function AuthForm({ mode, next, switchHref }: { mode: "signin" | "signup"; next: string; switchHref: string }) {
   const [state, action, pending] = useActionState<AuthFormState, FormData>(mode === "signin" ? signIn : signUp, {});
-  const ids = { email: useId(), emailErr: useId(), password: useId(), passwordHint: useId(), passwordErr: useId(), formErr: useId() };
+  const ids = { email: useId(), emailErr: useId(), password: useId(), passwordHint: useId(), passwordErr: useId(), formErr: useId(), termsErr: useId() };
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const termsRef = useRef<HTMLInputElement>(null);
   const c = COPY[mode];
   const fe = state.fieldErrors ?? {};
 
@@ -22,6 +23,7 @@ export function AuthForm({ mode, next, switchHref }: { mode: "signin" | "signup"
   useEffect(() => {
     if (state.fieldErrors?.email) emailRef.current?.focus();
     else if (state.fieldErrors?.password || state.error) passwordRef.current?.focus();
+    else if (state.fieldErrors?.terms) termsRef.current?.focus();
   }, [state]);
 
   const passwordDescribedBy = [mode === "signup" ? ids.passwordHint : null, fe.password ? ids.passwordErr : null].filter(Boolean).join(" ") || undefined;
@@ -90,6 +92,38 @@ export function AuthForm({ mode, next, switchHref }: { mode: "signin" | "signup"
           </p>
         )}
       </div>
+
+      {mode === "signup" && (
+        <div>
+          <label className="flex items-start gap-2.5 text-sm">
+            <input
+              ref={termsRef}
+              type="checkbox"
+              name="acceptTerms"
+              required
+              aria-invalid={!!fe.terms || undefined}
+              aria-describedby={fe.terms ? ids.termsErr : undefined}
+              className="mt-0.5 accent-ink"
+            />
+            <span>
+              I agree to the{" "}
+              <Link href="/terms" target="_blank" className="font-medium text-accent underline underline-offset-2">
+                Terms of Use
+              </Link>{" "}
+              and have read the{" "}
+              <Link href="/privacy" target="_blank" className="font-medium text-accent underline underline-offset-2">
+                Privacy Policy
+              </Link>
+              . I will only scan websites I own or have permission to test.
+            </span>
+          </label>
+          {fe.terms && (
+            <p id={ids.termsErr} className="mt-1.5 text-sm text-sev-critical">
+              {fe.terms}
+            </p>
+          )}
+        </div>
+      )}
 
       <button type="submit" className="btn-primary h-10 w-full text-[15px]" disabled={pending}>
         {pending ? c.pending : c.submit}
