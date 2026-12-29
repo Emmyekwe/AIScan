@@ -37,7 +37,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <span className="max-sm:sr-only">ScanAI</span>
             </Link>
             <div className="flex items-center gap-1 sm:gap-3">
-              <NavLinks isAdmin={user?.role === "admin"} />
+              <NavLinks viewer={!user ? "guest" : user.role === "admin" ? "admin" : "user"} />
               {user ? (
                 <form action={signOut} className="flex items-center gap-2 border-l border-white/20 pl-2 sm:gap-3 sm:pl-3">
                   <Link
