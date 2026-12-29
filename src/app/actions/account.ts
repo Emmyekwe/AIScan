@@ -2,11 +2,14 @@
 
 import { headers } from "next/headers";
 import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { PASSWORD_MAX, PASSWORD_MIN } from "@/lib/auth/limits";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
-import { getCurrentUser, revokeOtherSessions } from "@/lib/auth/session";
+import { destroySession, getCurrentUser, revokeOtherSessions } from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
+import { deleteUserScan } from "@/lib/scans/repository";
+import { log } from "@/lib/security/logger";
 import { clientIp, hashRequester, rateLimitConfig, rateStore } from "@/lib/security/rateLimit";
 
 export interface AccountActionState {
@@ -56,4 +59,32 @@ export async function signOutOtherSessions(): Promise<AccountActionState> {
   await revokeOtherSessions(user.id);
   refresh();
   return { ok: "Signed out of every other device." };
+}
+
+/** Delete one of your own scan reports. Another user's scan id behaves like a missing one. */
+export async function deleteMyScan(_prev: AccountActionState, form: FormData): Promise<AccountActionState> {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Your session has ended. Sign in again." };
+  const id = String(form.get("scanId") ?? "");
+  if (!id || !(await deleteUserScan(id, user.id))) return { error: "That report no longer exists." };
+  redirect("/scan?deleted=1");
+}
+
+/**
+ * Delete your own account and everything tied to it: scans, findings, sessions
+ * and ownership verifications cascade in the database. Admins cannot delete
+ * themselves here, so the last admin can never disappear by accident.
+ */
+export async function deleteMyAccount(): Promise<AccountActionState> {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Your session has ended. Sign in again." };
+  if (user.role === "admin") return { error: "Admins cannot delete their own account. Ask another admin to remove your admin role first." };
+  await prisma.$transaction([
+    prisma.user.delete({ where: { id: user.id } }),
+    // Targets are shared rows; drop any that no remaining scan refers to.
+    prisma.target.deleteMany({ where: { scans: { none: {} } } }),
+  ]);
+  log.info("user deleted own account", { userId: user.id });
+  await destroySession();
+  redirect("/");
 }

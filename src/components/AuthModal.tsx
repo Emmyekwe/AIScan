@@ -20,7 +20,7 @@ const COPY: Record<AuthMode, { title: string; lead: string }> = {
   signin: { title: "Sign in to ScanAI", lead: "Sign in to run scans and see your results." },
   signup: {
     title: "Create your ScanAI account",
-    lead: "You need an account to run scans. Your scans and results are visible only to you.",
+    lead: "You need an account to run scans. No other user can see your scans or results.",
   },
 };
 

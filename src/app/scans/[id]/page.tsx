@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { deleteMyScan } from "@/app/actions/account";
+import { ActionButton } from "@/components/ActionButton";
 import { AiSummaryPanel } from "@/components/AiSummaryPanel";
 import { Checklist } from "@/components/Checklist";
 import { FindingsExplorer } from "@/components/FindingsExplorer";
@@ -13,6 +15,7 @@ import { SEVERITIES } from "@/lib/scanner/types";
 import { requireUser } from "@/lib/auth/session";
 import { getProvider } from "@/lib/llm";
 import { getScan } from "@/lib/scans/repository";
+import { scanRetentionDays } from "@/lib/scans/retention";
 
 export const metadata: Metadata = { title: "Scan results" };
 
@@ -134,6 +137,26 @@ async function ScanDetail({ params }: { params: PageProps<"/scans/[id]">["params
           </div>
         </>
       )}
+
+      <section aria-labelledby="del-h" className="panel max-w-2xl space-y-3 p-5">
+        <div>
+          <h2 id="del-h" className="text-base font-semibold">
+            Delete this report
+          </h2>
+          <p className="mt-1 text-sm text-ink-2">
+            This report is deleted automatically on {formatDate(new Date(new Date(scan.createdAt).getTime() + scanRetentionDays() * 86_400_000).toISOString())}. Delete it now
+            if you no longer need it. Exported files you downloaded are not affected.
+          </p>
+        </div>
+        <ActionButton
+          action={deleteMyScan}
+          fields={{ scanId: scan.id }}
+          label="Delete report"
+          pendingLabel="Deleting…"
+          tone="danger"
+          confirm={{ prompt: "This permanently deletes the report, its findings and its checklist.", confirmLabel: "Delete permanently" }}
+        />
+      </section>
     </div>
   );
 }

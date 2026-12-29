@@ -3,12 +3,18 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const LINKS = [
+export type Viewer = "guest" | "user" | "admin";
+
+/**
+ * Who sees each link: signed-out visitors never see Scan, signed-in users see
+ * only Scan, and admins see everything.
+ */
+const LINKS: Array<{ href: string; label: string; className?: string; for: Viewer[] }> = [
   // The ScanAI logo already links home, so phones drop this link to save room.
-  { href: "/", label: "Home", className: "hidden sm:inline-flex" },
-  { href: "/scan", label: "Scan" },
-  { href: "/rules", label: "Rules" },
-  { href: "/admin", label: "Admin", adminOnly: true },
+  { href: "/", label: "Home", className: "hidden sm:inline-flex", for: ["guest", "admin"] },
+  { href: "/scan", label: "Scan", for: ["user", "admin"] },
+  { href: "/rules", label: "Rules", for: ["guest", "admin"] },
+  { href: "/admin", label: "Admin", for: ["admin"] },
 ];
 
 function isActive(href: string, pathname: string): boolean {
@@ -18,12 +24,12 @@ function isActive(href: string, pathname: string): boolean {
   return pathname.startsWith(href);
 }
 
-export function NavLinks({ isAdmin }: { isAdmin: boolean }) {
+export function NavLinks({ viewer }: { viewer: Viewer }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Primary">
       <ul className="flex items-center sm:gap-1">
-        {LINKS.filter((l) => isAdmin || !l.adminOnly).map((l) => {
+        {LINKS.filter((l) => l.for.includes(viewer)).map((l) => {
           const active = isActive(l.href, pathname);
           return (
             <li key={l.href} className={l.className}>

@@ -6,6 +6,7 @@ import { RecentScans, RecentScansSkeleton } from "@/components/RecentScans";
 import { ScanLauncher } from "@/components/ScanLauncher";
 import { requireUser } from "@/lib/auth/session";
 import { getUserScanStats } from "@/lib/scans/repository";
+import { scanRetentionDays } from "@/lib/scans/retention";
 
 export const metadata: Metadata = { title: "New scan" };
 
@@ -17,9 +18,10 @@ const GRADE_ON_DARK: Record<string, string> = {
   Minimal: "text-[#7fd6a0]",
 };
 
-export default async function ScanPage() {
+export default async function ScanPage({ searchParams }: PageProps<"/scan">) {
   // Signed-out visitors (e.g. from "Try a scan") get the sign-in modal and come back here.
   const user = await requireUser("/scan");
+  const deleted = (await searchParams).deleted === "1";
   const stats = await getUserScanStats(user.id);
   const latest = stats.latest;
 
@@ -67,6 +69,12 @@ export default async function ScanPage() {
         )}
       </PageHero>
 
+      {deleted && (
+        <p role="status" className="relative z-10 -mt-8 border-l-2 border-ok bg-panel px-4 py-3 text-sm">
+          Report deleted. It has been removed from our database.
+        </p>
+      )}
+
       <section className="relative -mt-28 grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]" aria-label="New scan">
         <div className="min-w-0 self-start shadow-[0_40px_80px_-50px_rgb(16_18_20/0.6)]">
           <ScanLauncher />
@@ -85,8 +93,20 @@ export default async function ScanPage() {
             <ul className="mt-2.5 space-y-2 leading-relaxed text-ink-2">
               <li>Website scans only reach public addresses, with size and time limits.</li>
               <li>Secrets are hidden before anything is stored or logged.</li>
-              <li>Active checks need proof that you own the site, and your consent.</li>
+              <li>Checks for exposed files such as /.env, and all active checks, run only on sites you have proved you own.</li>
             </ul>
+          </div>
+          <div className="panel border-l-2 border-l-ok p-5">
+            <h2 className="text-[15px] font-semibold tracking-tight">Your privacy</h2>
+            <ul className="mt-2.5 space-y-2 leading-relaxed text-ink-2">
+              <li>We never keep copies of your web pages, scripts or source code. Pasted code is analysed in memory and thrown away.</li>
+              <li>We keep only the report (the address scanned and the findings, with secrets masked) so you can come back to it. No other user can see it.</li>
+              <li>Reports are deleted automatically after {scanRetentionDays()} days, or immediately when you delete them.</li>
+              <li>We never sell your data or use it for advertising.</li>
+            </ul>
+            <Link href="/privacy" className="mt-3 inline-block font-medium text-accent underline underline-offset-2">
+              Read the Privacy Policy
+            </Link>
           </div>
         </aside>
       </section>
@@ -96,7 +116,7 @@ export default async function ScanPage() {
           <h2 id="recent-heading" className="text-[clamp(1.4rem,2.2vw,1.75rem)] leading-tight font-semibold tracking-[-0.02em]">
             Your recent scans
           </h2>
-          <p className="text-sm text-muted">Only you can see these.</p>
+          <p className="text-sm text-muted">No other user can see these.</p>
         </div>
         <Suspense fallback={<RecentScansSkeleton />}>
           <RecentScans userId={user.id} />

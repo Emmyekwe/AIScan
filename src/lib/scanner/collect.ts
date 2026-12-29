@@ -64,6 +64,7 @@ export async function collectWeb(
   fetcher: Fetcher = safeFetch,
   deadline = Date.now() + 25_000,
   behavior?: { target: AuthorizedTarget; protectedPaths: string[] },
+  ownerVerified = false,
 ): Promise<{ ctx: WebContext; notes: CollectNotes; activeRequests: number }> {
   const notes: CollectNotes = { fetched: [], skipped: [], errors: [], truncated: [] };
   const timeLeft = () => deadline - Date.now();
@@ -110,19 +111,24 @@ export async function collectWeb(
 
   const aiEndpoints = extractAiEndpoints([html, ...scripts.map((s) => s.body)]);
 
+  // Ownership is verified for the submitted host. If the page redirected to a
+  // different host, that host is unverified: never send probes to it.
+  const requestedHost = sameHostKey(url);
+  const landedHost = sameHostKey(main.finalUrl);
+
   // HTTP surface: HTTPS enforcement and exposed routes (passive GETs).
   const transport = await collectTransport(main, fetcher, timeLeft);
   const surfaceNotes = { fetched: [] as string[], errors: [] as string[] };
-  const exposedRoutes = await collectExposedRoutes(main.finalUrl, profile, fetcher, timeLeft, surfaceNotes);
+  // Requesting /.env, /actuator/env or /admin on a site you do not own can read
+  // its secrets, so these checks run only for the site's verified owner.
+  const ownsSite = ownerVerified && landedHost === requestedHost;
+  const exposedRoutes = ownsSite ? await collectExposedRoutes(main.finalUrl, profile, fetcher, timeLeft, surfaceNotes) : [];
+  if (!ownsSite && profile.discovery) notes.skipped.push("exposed-path checks (/.env, /admin, /metrics…): only run for the site's verified owner");
   notes.fetched.push(...surfaceNotes.fetched);
   notes.skipped.push(...surfaceNotes.errors.filter((e) => e.includes("time budget")));
 
   let probes: ProbeExchange[] = [];
   let activeRequests = 0;
-  // Ownership is verified for the submitted host. If the page redirected to a
-  // different host, that host is unverified: never send probes to it.
-  const requestedHost = sameHostKey(url);
-  const landedHost = sameHostKey(main.finalUrl);
   if (mode === "active") {
     if (!behavior) {
       notes.skipped.push("active probes (no authorised target: consent and a fresh ownership verification are required)");

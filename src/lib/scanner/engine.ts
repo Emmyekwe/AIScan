@@ -18,6 +18,12 @@ export type ScanInput =
       profile: string;
       /** Required for active checks: issued by authorizeBehaviorTarget() after the ownership gate. */
       behavior?: { target: AuthorizedTarget; protectedPaths: string[] };
+      /**
+       * True when the requesting user holds a fresh ownership verification for
+       * this host. Only then are sensitive paths (/.env, /actuator/env, /admin…)
+       * requested: on anyone else's site those checks are left out.
+       */
+      ownerVerified?: boolean;
     }
   | { kind: "code"; content: string; filename?: string; profile: string }
   | { kind: "manifest"; content: string; filename?: string; profile: string };
@@ -150,7 +156,7 @@ export async function runScan(input: ScanInput, deps: { fetcher?: Fetcher } = {}
   };
 
   if (input.kind === "url") {
-    const { ctx, notes, activeRequests } = await collectWeb(input.url, input.mode, profile, deps.fetcher, deadline, input.behavior);
+    const { ctx, notes, activeRequests } = await collectWeb(input.url, input.mode, profile, deps.fetcher, deadline, input.behavior, input.ownerVerified ?? false);
     absorb(runRules(ctx, { mode: input.mode, profile }));
     // Discovered OpenAPI/MCP documents get the full manifest rule set.
     for (const doc of ctx.discovered) {

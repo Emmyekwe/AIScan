@@ -37,7 +37,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <span className="max-sm:sr-only">ScanAI</span>
             </Link>
             <div className="flex items-center gap-1 sm:gap-3">
-              <NavLinks isAdmin={user?.role === "admin"} />
+              <NavLinks viewer={!user ? "guest" : user.role === "admin" ? "admin" : "user"} />
               {user ? (
                 <form action={signOut} className="flex items-center gap-2 border-l border-white/20 pl-2 sm:gap-3 sm:pl-3">
                   <Link
@@ -70,6 +70,14 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-muted">
             <span>Findings map to the OWASP Top 10 for LLM Applications (2025).</span>
             <span>Only scan systems you are authorised to test.</span>
+            <nav aria-label="Legal" className="flex gap-4">
+              <Link href="/privacy" className="underline-offset-2 hover:text-ink hover:underline">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="underline-offset-2 hover:text-ink hover:underline">
+                Terms &amp; Disclaimer
+              </Link>
+            </nav>
             <span>Built by emmyekwe</span>
           </div>
         </footer>

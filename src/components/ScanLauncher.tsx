@@ -50,7 +50,7 @@ export function ScanLauncher() {
   };
 
   const busy = submitting || pending;
-  const needsConsent = tab === "url" && mode === "active" && !consent;
+  const needsConsent = tab === "url" && !consent;
   const bytes = tab === "url" ? 0 : new TextEncoder().encode(content[tab]).length;
 
   async function onFile(file: File | undefined) {
@@ -209,7 +209,7 @@ export function ScanLauncher() {
               <div className="grid gap-2 sm:grid-cols-2">
                 {(
                   [
-                    { id: "passive", title: "Passive", body: "GETs the page, its same-site scripts, well-known AI documents and common exposed paths (/metrics, /swagger, /.env…). No requests to AI endpoints." },
+                    { id: "passive", title: "Passive", body: "Reads what any browser can see: the page, its headers, its same-site scripts and public AI documents. On sites you have verified, also checks for exposed files (/.env, /metrics, /swagger…)." },
                     { id: "active", title: "Active (verified owners)", body: "Adds malformed, empty and invalid-token requests, one canary prompt and a burst of at most 10 requests to discovered AI endpoints, plus no-credential checks on paths you list." },
                   ] as const
                 ).map((m) => (
@@ -244,12 +244,21 @@ export function ScanLauncher() {
                     Each path gets one GET with no credentials and one with an invalid token; both should be refused with 401 or 403. Never paste real tokens: none are needed.
                   </p>
                 </div>
-                <label className="flex items-start gap-2.5 text-sm">
-                  <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-ink" />
-                  <span>I own this system or have written authorisation to test it, and I accept that active checks send real requests to its AI endpoints.</span>
-                </label>
               </div>
             )}
+
+            <label className="flex items-start gap-2.5 text-sm">
+              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-ink" />
+              <span>
+                I own this website or have written permission from its owner to test it
+                {mode === "active" && ", and I accept that active checks send real requests to its AI endpoints"}. Scanning sites without permission may be illegal
+                where you or the site are located. See the{" "}
+                <a href="/terms" target="_blank" className="font-medium text-accent underline underline-offset-2">
+                  Terms of Use
+                </a>
+                .
+              </span>
+            </label>
           </>
         ) : (
           <>
@@ -346,7 +355,7 @@ export function ScanLauncher() {
           <div className="flex items-center gap-3">
             {needsConsent && (
               <span id={ids.consentHint} className="text-xs text-muted">
-                Confirm authorisation to run active checks.
+                Confirm you may test this website.
               </span>
             )}
             <button type="submit" className="btn-primary min-w-36" disabled={busy || needsConsent} aria-describedby={needsConsent ? ids.consentHint : undefined}>

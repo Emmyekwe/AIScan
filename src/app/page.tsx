@@ -164,7 +164,7 @@ export default function HomePage() {
               </Link>
             </div>
             <p data-intro data-intro-item className="mt-5 max-w-[54ch] text-sm leading-relaxed text-white/55">
-              Free account required. Your scans are visible only to you, and pasted code is checked in memory, never stored.
+              Free account required. No other user can see your scans, pasted code is checked in memory and never stored, and reports are deleted automatically.
             </p>
           </div>
 

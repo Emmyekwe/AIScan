@@ -8,6 +8,7 @@ import { moduleForRuleId } from "@/lib/scanner/finding";
 import { SCANNER_MODULES, type Confidence, type Finding, type OwaspCode, type ScannerModule, type Severity } from "@/lib/scanner/types";
 import { redactDeep, redactText, redactUrl } from "@/lib/security/redact";
 import { ThreatSummarySchema, type ThreatSummary } from "@/lib/llm/provider";
+import { retentionCutoff } from "./retention";
 
 export interface ScanView {
   id: string;
@@ -57,7 +58,7 @@ const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : 
 export async function listRecentScans(userId: string, limit = 12): Promise<ScanListItem[]> {
   await connection();
   const rows = await prisma.scan.findMany({
-    where: { userId },
+    where: { userId, createdAt: { gte: retentionCutoff() } },
     orderBy: { createdAt: "desc" },
     take: limit,
     include: { target: true, _count: { select: { findings: true } } },
@@ -94,9 +95,9 @@ export interface UserScanStats {
 export async function getUserScanStats(userId: string): Promise<UserScanStats> {
   await connection();
   const [scans, latest] = await Promise.all([
-    prisma.scan.count({ where: { userId } }),
+    prisma.scan.count({ where: { userId, createdAt: { gte: retentionCutoff() } } }),
     prisma.scan.findFirst({
-      where: { userId, status: "completed" },
+      where: { userId, status: "completed", createdAt: { gte: retentionCutoff() } },
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
@@ -132,7 +133,7 @@ type ScanDetailRow = Prisma.ScanGetPayload<{ include: typeof SCAN_DETAIL_INCLUDE
 
 export async function getScan(id: string, userId: string): Promise<ScanView | null> {
   await connection();
-  const s = await prisma.scan.findFirst({ where: { id, userId }, include: SCAN_DETAIL_INCLUDE });
+  const s = await prisma.scan.findFirst({ where: { id, userId, createdAt: { gte: retentionCutoff() } }, include: SCAN_DETAIL_INCLUDE });
   return s ? toScanView(s) : null;
 }
 
@@ -270,6 +271,20 @@ export async function saveAiSummary(id: string, userId: string, summary: ThreatS
 export async function setChecklistItem(scanId: string, userId: string, itemId: string, done: boolean): Promise<boolean> {
   const res = await prisma.checklistItem.updateMany({ where: { id: itemId, checklist: { scanId, scan: { userId } } }, data: { done } });
   return res.count === 1;
+}
+
+/**
+ * Delete one of the user's own scans (findings and checklist cascade), then its
+ * target row if no other scan uses it. Returns false when the scan is not theirs.
+ */
+export async function deleteUserScan(id: string, userId: string): Promise<boolean> {
+  const scan = await prisma.scan.findFirst({ where: { id, userId }, select: { targetId: true } });
+  if (!scan) return false;
+  await prisma.$transaction([
+    prisma.scan.delete({ where: { id } }),
+    prisma.target.deleteMany({ where: { id: scan.targetId, scans: { none: {} } } }),
+  ]);
+  return true;
 }
 
 // -------------------------------------------------------------- verification
