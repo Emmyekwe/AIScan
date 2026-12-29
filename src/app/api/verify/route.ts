@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   } catch (err) {
     return handleError(err);
   }
-  const rl = limit("verify", caller, rateLimitConfig().verifyPerMin);
+  const rl = await limit("verify", caller, rateLimitConfig().verifyPerMin);
   if (!rl.allowed) return jsonError(429, "rate_limited", `Try again in ${rl.retryAfterSec}s.`, {}, rateHeaders(rl));
 
   try {

@@ -20,7 +20,7 @@ export interface AuthFormState {
 
 
 async function limited(scope: string, key: string, perMin: number): Promise<string | null> {
-  const r = rateStore.take(`${scope}:${hashRequester(key)}`, perMin);
+  const r = await rateStore.take(`${scope}:${hashRequester(key)}`, perMin);
   return r.allowed ? null : `Too many attempts. Try again in ${r.retryAfterSec} seconds.`;
 }
 

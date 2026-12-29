@@ -60,7 +60,7 @@ export async function requireCaller(req: Request): Promise<Caller> {
   return { user, hasApiKey, requesterHash: hasApiKey ? hashRequester(`key:${key}`) : hashRequester(`user:${user.id}`) };
 }
 
-export function limit(scope: string, caller: Caller, perMin: number): RateLimitResult {
+export function limit(scope: string, caller: Caller, perMin: number): Promise<RateLimitResult> {
   return rateStore.take(`${scope}:${caller.requesterHash}`, perMin);
 }
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -31,10 +32,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <header className="sticky top-0 z-50 border-b border-white/10 bg-ink text-white">
           <div className="mx-auto flex h-12 max-w-[1240px] items-center justify-between gap-2 px-3 sm:px-5">
             <Link href="/" className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
-              <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true">
-                <path d="M8 0.8 L15 3.4 V9 C15 13 11.9 15.9 8 17.2 C4.1 15.9 1 13 1 9 V3.4 Z" fill="none" stroke="currentColor" strokeWidth="1.6" />
-                <path d="M4.6 9.2 L7.1 11.6 L11.6 6.4" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              </svg>
+              <Image src="/logo.png" alt="" width={28} height={28} priority className="size-7" />
               {/* Phones show only the mark; the name stays available to screen readers. */}
               <span className="max-sm:sr-only">ScanAI</span>
             </Link>
@@ -72,6 +70,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-muted">
             <span>Findings map to the OWASP Top 10 for LLM Applications (2025).</span>
             <span>Only scan systems you are authorised to test.</span>
+            <span>Built by emmyekwe</span>
           </div>
         </footer>
       </body>
